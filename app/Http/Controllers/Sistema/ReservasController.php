@@ -60,6 +60,12 @@ class ReservasController extends Controller
         // Agrupar por lote para validar bien si el mismo material viene repetido
         $agrupado = [];
         foreach ($contenedor as $item) {
+            // Cantidades: enteros mayores que cero
+            if (empty($item['infoIdEntradaDeta'])
+                || filter_var($item['infoCantidad'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                return ['success' => 0];
+            }
+
             $id = $item['infoIdEntradaDeta'];
             $agrupado[$id] = ($agrupado[$id] ?? 0) + (int) $item['infoCantidad'];
         }
@@ -67,6 +73,15 @@ class ReservasController extends Controller
         DB::beginTransaction();
 
         try {
+
+            // Bloquear los lotes ANTES de cualquier otra lectura: en MySQL la primera
+            // lectura fija la foto de los datos, y el stock se validaría con cifras viejas.
+            // Ordenados por id para que dos usuarios no se bloqueen entre sí.
+            $lotes = EntradasDetalle::whereIn('id', array_keys($agrupado))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
 
             // ── El proyecto origen debe estar CERRADO ──
             $proyOrigen = TipoProyecto::find($proyectoCerrado);
@@ -90,10 +105,7 @@ class ReservasController extends Controller
 
             foreach ($agrupado as $idEntradaDetalle => $cantidad) {
 
-                // Bloquea el lote mientras se valida y se guarda
-                $entradaDetalle = EntradasDetalle::where('id', $idEntradaDetalle)
-                    ->lockForUpdate()
-                    ->first();
+                $entradaDetalle = $lotes->get($idEntradaDetalle);
 
                 if (!$entradaDetalle) {
                     DB::rollback();
@@ -178,6 +190,7 @@ class ReservasController extends Controller
             ->selectRaw('
                 r.id,
                 r.id_entrada_detalle,
+                r.id_tipoproyecto,
                 r.cantidad,
                 r.descripcion,
                 r.fecha_reserva,
@@ -285,6 +298,17 @@ class ReservasController extends Controller
         }
     }
 
+    // Datos del acta y firmas: los mismos que guarda la transferencia normal (SalidasController)
+    private function asignarActa(Salidas $salida, Request $request): void
+    {
+        foreach ([
+            'acta_numero', 'acta_referencia', 'acta_id_departamento', 'acta_nombre_solic', 'acta_cargo_solic',
+            'acta_observaciones', 'acta_tipo_destino', 'firma_1', 'firma_2',
+        ] as $campo) {
+            $salida->$campo = $request->input($campo) ?: null;
+        }
+    }
+
     // =========================================================================
     // DESPACHAR COMO GRUPO
     // Una sola Salida + múltiples SalidasDetalle (y una Entrada si es proyecto)
@@ -348,6 +372,7 @@ class ReservasController extends Controller
             $salida->id_tipoproyecto = $idProyectoOrigen;
             $salida->es_transferencia = 1;
             $salida->id_tipoproyecto_transferencia = $idDestino;
+            $this->asignarActa($salida, $request);
             $salida->save();
 
             // Entrada al proyecto destino
@@ -380,6 +405,7 @@ class ReservasController extends Controller
             $salida->descripcion = $request->descripcion;
             $salida->id_tipoproyecto = $idProyectoOrigen;
             $salida->es_transferencia = 0;
+            $this->asignarActa($salida, $request);
             $salida->save();
 
             $transferencia = new Transferencia();
@@ -523,6 +549,7 @@ class ReservasController extends Controller
             $salida->id_tipoproyecto = $reserva->id_tipoproyecto;
             $salida->es_transferencia = 1;
             $salida->id_tipoproyecto_transferencia = $idDestino;
+            $this->asignarActa($salida, $request);
             $salida->save();
 
             $salidaDet = new SalidasDetalle();
@@ -584,6 +611,7 @@ class ReservasController extends Controller
             $salida->descripcion = $request->descripcion ?? $reserva->descripcion;
             $salida->id_tipoproyecto = $reserva->id_tipoproyecto;
             $salida->es_transferencia = 0;
+            $this->asignarActa($salida, $request);
             $salida->save();
 
             $salidaDet = new SalidasDetalle();

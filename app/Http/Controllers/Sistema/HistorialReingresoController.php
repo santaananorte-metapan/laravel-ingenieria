@@ -116,9 +116,11 @@ class HistorialReingresoController extends Controller
                 return ['success' => 0];
             }
 
-            // Bloquea el lote para que nadie lo use mientras se valida
+            // Bloquea el lote para que nadie lo use mientras se valida. Esta lectura también
+            // bloquea: una lectura normal aquí dejaría las sumas de abajo con datos viejos
             $idEntradaDetalle = DB::table('salidas_detalle')
                 ->where('id', $reingreso->id_salida_detalle)
+                ->lockForUpdate()
                 ->value('id_entrada_detalle');
 
             DB::table('entradas_detalle')
@@ -289,6 +291,11 @@ class HistorialReingresoController extends Controller
             'fecha'         => 'required|date',
             'justificacion' => 'required|string|min:5|max:1000',
             'archivo'       => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+        ], [
+            'id.*'            => 'El reingreso no existe o ya fue eliminado.',
+            'fecha.*'         => 'La fecha del reingreso no es válida.',
+            'justificacion.*' => 'La justificación debe tener entre 5 y 1000 caracteres.',
+            'archivo.*'       => 'El documento debe ser PDF, JPG o PNG y pesar máximo 5 MB.',
         ]);
 
         if ($validator->fails()) {
@@ -361,7 +368,7 @@ class HistorialReingresoController extends Controller
                     DB::rollBack();
                     return [
                         'success' => 6,
-                        'mensaje' => 'No se puede mover la fecha a esa día: la salida #' . $conflicto->id
+                        'mensaje' => 'No se puede mover la fecha a ese día: la salida #' . $conflicto->id
                             . ' del ' . Carbon::parse($conflicto->fecha)->format('d-m-Y')
                             . ' usa este mismo material y quedaría registrada antes de que volviera a bodega.',
                     ];

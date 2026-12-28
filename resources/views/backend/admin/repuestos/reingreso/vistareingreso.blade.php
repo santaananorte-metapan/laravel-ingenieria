@@ -18,71 +18,79 @@
     <link href="{{ asset('css/select2.min.css') }}" type="text/css" rel="stylesheet">
     <link href="{{ asset('css/select2-bootstrap-5-theme.min.css') }}" type="text/css" rel="stylesheet">
 
-    <li class="nav-item dropdown">
-        <a href="#" class="nav-link" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false">
-            <i class="fas fa-cogs"></i>
-            <span class="d-none d-md-inline">
-                {{ Auth::guard('admin')->user()->nombre }}
-            </span>
-        </a>
-
-        <div class="dropdown-menu dropdown-menu-right">
-            <a href="{{ route('admin.perfil') }}" class="dropdown-item">
-                <i class="fas fa-user mr-2"></i>
-                Editar Perfil
-            </a>
-        </div>
-    </li>
-
-    <li class="nav-item">
-        <form action="{{ route('admin.logout') }}" method="POST" class="d-inline">
-            @csrf
-
-            <button type="submit" class="nav-link btn btn-link border-0 bg-transparent">
-                <i class="fas fa-sign-out-alt"></i>
-                <span class="d-none d-md-inline">Cerrar Sesión</span>
-            </button>
-        </form>
-    </li>
+    @include('backend.nombreusuario')
 @endsection
 
 @section('content')
+
+    <style>
+        .seccion-header {
+            background: linear-gradient(135deg, #1a3a6b 0%, #2156af 100%);
+            border-radius: 10px 10px 0 0;
+            padding: 12px 18px;
+        }
+        .seccion-header h3 {
+            color: #fff; font-size: 14px; font-weight: 700;
+            letter-spacing: .05em; text-transform: uppercase; margin: 0;
+        }
+        .card-info {
+            border: none; border-radius: 10px;
+            box-shadow: 0 2px 18px rgba(33,86,175,.13); margin-bottom: 20px;
+        }
+        .field-label {
+            font-size: 11px; font-weight: 700; color: #6b7a99;
+            text-transform: uppercase; letter-spacing: .06em;
+            margin-bottom: 5px; display: block;
+        }
+        .field-label small { text-transform: none; font-weight: 400; }
+
+        #tabla { min-width: 900px; }
+        #tabla thead th {
+            background: #2f6bc9; color: #fff; font-size: 11px; font-weight: 700;
+            letter-spacing: .04em; text-transform: uppercase;
+            border-color: #2f6bc9; padding: 10px 12px; white-space: nowrap;
+        }
+        #tabla tbody td { vertical-align: middle; font-size: 14px; padding: 9px 12px; }
+        #tabla tbody td.celda-material { font-weight: 600; }
+    </style>
+
     <div id="divcontenedor">
 
         <section class="content">
             <div class="container-fluid">
 
-                <div class="card card-blue">
-                    <div class="card-header">
-                        <h3 class="card-title">Seleccionar Proyecto</h3>
+                <div class="card card-info">
+                    <div class="seccion-header">
+                        <h3><i class="fas fa-map-marker-alt mr-2"></i>Proyecto</h3>
                     </div>
                     <div class="card-body">
-                        <div class="row">
-                            <div class="col-md-6">
-                                <div class="form-group">
-                                    <label>Proyecto <span style="color: red">*</span></label>
-                                    <select id="select-proyecto" class="form-control">
-                                        <option value="">Seleccione un proyecto...</option>
-                                        @foreach($proyectos as $p)
-                                            <option value="{{ $p->id }}">{{ $p->nombre }}</option>
-                                        @endforeach
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
+                        <label class="field-label" for="select-proyecto">Proyecto <span class="text-danger">*</span></label>
+                        <select id="select-proyecto" class="form-control" style="width: 100%">
+                            <option value="" selected disabled>Seleccionar Proyecto</option>
+                            @foreach($proyectos as $p)
+                                <option value="{{ $p->id }}">{{ $p->nombre }}</option>
+                            @endforeach
+                        </select>
                     </div>
                 </div>
 
-                <div class="card card-blue">
-                    <div class="card-header">
-                        <h3 class="card-title">Salidas del Proyecto</h3>
+                <div class="card card-info">
+                    <div class="seccion-header">
+                        <h3><i class="fas fa-undo mr-2"></i>Salidas del proyecto</h3>
                     </div>
                     <div class="card-body">
-                        <div class="row">
-                            <div class="col-md-12">
-                                <div id="tablaDatatable">
-                                    <p class="text-muted mb-0">Seleccione un proyecto para ver sus salidas.</p>
-                                </div>
+                        <div class="custom-control custom-checkbox mb-3" id="bloque-pendientes" style="display: none">
+                            <input type="checkbox" class="custom-control-input" id="solo-pendientes">
+                            <label class="custom-control-label font-weight-normal" for="solo-pendientes">Mostrar solo lo pendiente de reingresar</label>
+                            <button type="button" class="btn btn-link p-0 ml-1 align-baseline" onclick="ayudaPendientes()"
+                                    title="¿Para qué sirve?" aria-label="¿Para qué sirve esta casilla?">
+                                <i class="fas fa-question-circle"></i>
+                            </button>
+                        </div>
+                        <div id="tablaDatatable">
+                            <div class="text-center text-muted py-5">
+                                <i class="fas fa-hand-pointer fa-2x mb-2 d-block"></i>
+                                Seleccione un proyecto para ver sus salidas.
                             </div>
                         </div>
                     </div>
@@ -91,58 +99,50 @@
             </div>
         </section>
 
-        <!-- modal reingreso -->
-        <div class="modal fade" id="modalReingreso">
-            <div class="modal-dialog modal-xl">
+        {{-- ══ Modal: registrar reingreso ══ --}}
+        <div class="modal fade" id="modalReingreso" data-backdrop="static">
+            <div class="modal-dialog modal-lg">
                 <div class="modal-content">
-                    <div class="modal-header">
-                        <h4 class="modal-title">Reingreso de Material</h4>
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <div class="modal-header" style="background: #2156af">
+                        <h4 class="modal-title" style="color: #fff"><i class="fas fa-undo mr-2"></i>Reingreso de Material</h4>
+                        <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar" style="color: #fff">
                             <span aria-hidden="true">&times;</span>
                         </button>
                     </div>
-                    <div class="modal-body">
-                        <form id="formulario-reingreso" onsubmit="event.preventDefault(); guardarReingreso();">
-                            <div class="card-body">
-                                <div class="row">
-                                    <div class="col-md-12">
+                    <form id="formulario-reingreso" onsubmit="event.preventDefault(); guardarReingreso();">
+                        <div class="modal-body">
+                            <p class="mb-1"><strong id="material-reingreso"></strong> <span class="text-muted" id="medida-reingreso"></span></p>
+                            <p class="text-muted" id="salida-reingreso"></p>
 
-                                        <input type="hidden" id="id-detalle-reingreso">
-
-                                        <div class="form-group">
-                                            <label>Material</label>
-                                            <input type="text" class="form-control" id="material-reingreso" disabled>
+                            <div class="row">
+                                <div class="col-md-6 form-group">
+                                    <label class="field-label" for="cantidad-reingreso">Cantidad a reingresar <span class="text-danger">*</span> <small>(máx. <span id="max-reingreso"></span>)</small></label>
+                                    <div class="input-group">
+                                        <input type="number" min="1" step="1" class="form-control" id="cantidad-reingreso" autocomplete="off" placeholder="0">
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-primary" onclick="reingresarTodo()">Todo</button>
                                         </div>
-
-                                        <div class="form-group">
-                                            <label>Cantidad a reingresar (máx. <span id="max-reingreso"></span>) <span style="color: red">*</span></label>
-                                            <input type="number" min="1" class="form-control" id="cantidad-reingreso" autocomplete="off">
-                                        </div>
-
-                                        <div class="form-group">
-                                            <label>Fecha de reingreso <span style="color: red">*</span></label>
-                                            <input type="date" class="form-control" id="fecha-reingreso">
-                                        </div>
-
-                                        <div class="form-group">
-                                            <label>Justificación <span style="color: red">*</span></label>
-                                            <textarea class="form-control" id="justificacion-reingreso" rows="3" maxlength="1000"></textarea>
-                                        </div>
-
-                                        <div class="form-group">
-                                            <label>Documento de respaldo (PDF o imagen, máx. 5 MB)</label>
-                                            <input type="file" class="form-control-file" id="archivo-reingreso" accept=".pdf,.jpg,.jpeg,.png">
-                                        </div>
-
                                     </div>
                                 </div>
+                                <div class="col-md-6 form-group">
+                                    <label class="field-label" for="fecha-reingreso">Fecha de reingreso <span class="text-danger">*</span></label>
+                                    <input type="date" class="form-control" id="fecha-reingreso">
+                                </div>
+                                <div class="col-12 form-group">
+                                    <label class="field-label" for="justificacion-reingreso">Justificación <span class="text-danger">*</span></label>
+                                    <textarea class="form-control" id="justificacion-reingreso" rows="3" maxlength="1000" placeholder="Motivo por el que vuelve el material…"></textarea>
+                                </div>
+                                <div class="col-12 form-group mb-0">
+                                    <label class="field-label" for="archivo-reingreso">Documento de respaldo <small>(Opcional: PDF, JPG o PNG, máx. 5 MB)</small></label>
+                                    <input type="file" class="form-control-file" id="archivo-reingreso" accept=".pdf,.jpg,.jpeg,.png">
+                                </div>
                             </div>
-                        </form>
-                    </div>
-                    <div class="modal-footer justify-content-between">
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Cerrar</button>
-                        <button type="button" class="btn btn-primary" onclick="guardarReingreso()">Guardar</button>
-                    </div>
+                        </div>
+                        <div class="modal-footer justify-content-between">
+                            <button type="button" class="btn btn-default" data-dismiss="modal">Cerrar</button>
+                            <button type="submit" class="btn btn-success" formnovalidate><i class="fas fa-save mr-1"></i> Guardar Reingreso</button>
+                        </div>
+                    </form>
                 </div>
             </div>
         </div>
@@ -157,202 +157,164 @@
     <script src="{{ asset('js/select2.min.js') }}" type="text/javascript"></script>
 
     <script>
-        $(function () {
+        var actual = null;      // salida elegida: { id, pendiente, fecha, fechaIso }
+        var numeroCarga = 0;
 
-            // Select2 — proyecto (mismo estilo que Cierre de Proyectos)
+        $(function () {
             $('#select-proyecto').select2({
                 theme: 'bootstrap-5',
-                placeholder: 'Seleccione un proyecto...',
+                language: { noResults: function () { return 'Búsqueda no encontrada'; } }
+            }).on('change', function () { cargarTabla(); });
+
+            $('#solo-pendientes').on('change', filtrarPendientes);
+            $('#modalReingreso').on('shown.bs.modal', function () { document.getElementById('cantidad-reingreso').focus(); });
+        });
+
+        // ── Tabla de salidas ──────────────────────────────────────
+        // "previo" conserva la búsqueda y la página al recargar después de guardar
+        function cargarTabla(previo) {
+            var numero = ++numeroCarga;
+
+            openLoading();
+            $.get("{{ url('/admin/reingreso/tabla') }}/" + $('#select-proyecto').val())
+                .done(function (html) {
+                    if (numero !== numeroCarga) return; // ya se eligió otro proyecto
+                    closeLoading();
+                    $('#tablaDatatable').html(html);
+                    $('#bloque-pendientes').toggle($('#tabla').length > 0);
+                    if ($('#tabla').length) iniciarTabla(previo);
+                })
+                .fail(function () {
+                    if (numero !== numeroCarga) return;
+                    closeLoading();
+                    $('#bloque-pendientes').hide();
+                    $('#tablaDatatable').html('<div class="text-center text-muted py-5">No se pudieron cargar las salidas. Elija el proyecto de nuevo.</div>');
+                    $('#select-proyecto').val('').trigger('change.select2');
+                    toastr.error('Error al cargar los datos');
+                });
+        }
+
+        function iniciarTabla(previo) {
+            var tabla = $('#tabla').DataTable({
+                ordering: false,
+                autoWidth: false,
+                responsive: false,
+                pagingType: 'full_numbers',
+                lengthMenu: [[25, 100, -1], [25, 100, 'Todo']],
                 language: {
-                    noResults: function () { return 'Búsqueda no encontrada'; }
-                }
+                    sLengthMenu: 'Mostrar _MENU_ registros',
+                    sZeroRecords: 'No se encontraron resultados',
+                    sInfo: 'Mostrando _START_ a _END_ de _TOTAL_ registros',
+                    sInfoEmpty: 'Mostrando 0 a 0 de 0 registros',
+                    sInfoFiltered: '(filtrado de _MAX_ registros)',
+                    sSearch: 'Buscar:',
+                    oPaginate: { sFirst: 'Primero', sLast: 'Último', sNext: 'Siguiente', sPrevious: 'Anterior' }
+                },
+                dom:
+                    "<'row align-items-center'<'col-sm-12 col-md-6'l><'col-sm-12 col-md-6 text-md-right'f>>" +
+                    "tr" +
+                    "<'row align-items-center'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>"
             });
 
-            function initDataTable() {
-                if ($.fn.DataTable.isDataTable('#tabla')) {
-                    $('#tabla').DataTable().destroy();
-                }
+            if (previo) tabla.page.len(previo.largo).search(previo.busqueda);
+            filtrarPendientes();
+            if (previo) tabla.page(Math.min(previo.pagina, Math.max(tabla.page.info().pages - 1, 0))).draw('page');
+        }
 
-                $('#tabla').DataTable({
-                    paging: true,
-                    lengthChange: true,
-                    searching: true,
-                    ordering: false,
-                    info: true,
-                    autoWidth: false,
-                    responsive: true,
-                    pagingType: "full_numbers",
-                    lengthMenu: [[100, 150, -1], [100, 150, "Todo"]],
-                    language: {
-                        sProcessing: "Procesando...",
-                        sLengthMenu: "Mostrar _MENU_ registros",
-                        sZeroRecords: "No se encontraron resultados",
-                        sEmptyTable: "Ningún dato disponible en esta tabla",
-                        sInfo: "Mostrando _START_ a _END_ de _TOTAL_ registros",
-                        sInfoEmpty: "Mostrando 0 a 0 de 0 registros",
-                        sInfoFiltered: "(filtrado de _MAX_ registros)",
-                        sSearch: "Buscar:",
-                        oPaginate: {sFirst: "Primero", sLast: "Último", sNext: "Siguiente", sPrevious: "Anterior"},
-                        oAria: {sSortAscending: ": Orden ascendente", sSortDescending: ": Orden descendente"}
-                    },
-                    dom:
-                        "<'row align-items-center'<'col-sm-12 col-md-6'l><'col-sm-12 col-md-6 text-md-right'f>>" +
-                        "tr" +
-                        "<'row align-items-center'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>"
-                });
+        function filtrarPendientes() {
+            $('#tabla').DataTable().column(6).search($('#solo-pendientes').prop('checked') ? '^[1-9]' : '', true, false).draw();
+        }
 
-                $('#tabla_length select').addClass('form-control form-control-sm');
-                $('#tabla_filter input').addClass('form-control form-control-sm').css('display', 'inline-block');
-            }
+        function ayudaPendientes() {
+            // Esta página usa SweetAlert2 v8, donde el ícono se indica con "type"
+            Swal.fire({
+                title: '¿Para qué sirve esta casilla?',
+                html: '<div class="text-left">' +
+                    '<p>Oculta las salidas que ya se devolvieron completas y deja solo las que todavía se pueden reingresar.</p>' +
+                    '<p><b>Ejemplo:</b> si salieron 10 y volvieron 10, esa salida se oculta. Si salieron 20 y volvieron 5, se sigue mostrando con 15 pendientes.</p>' +
+                    '<p class="mb-0">Solo cambia lo que se ve en la tabla, no modifica ningún dato. «Pendiente» es lo máximo que se puede reingresar; no significa que el material deba volver.</p>' +
+                    '</div>',
+                type: 'question',
+                confirmButtonColor: '#2156af',
+                confirmButtonText: 'Entendido'
+            });
+        }
 
-            function cargarTabla() {
-                var idproyecto = $('#select-proyecto').val();
+        function recargar() {
+            var tabla = $('#tabla').DataTable();
+            cargarTabla({ busqueda: tabla.search(), pagina: tabla.page(), largo: tabla.page.len() });
+        }
 
-                if (!idproyecto) {
-                    $('#tablaDatatable').html('<p class="text-muted mb-0">Seleccione un proyecto para ver sus salidas.</p>');
-                    return;
-                }
+        // ── Registrar reingreso ───────────────────────────────────
+        function modalReingreso(boton) {
+            var d = boton.dataset;
+            document.getElementById('formulario-reingreso').reset();
+            actual = { id: d.id, pendiente: Number(d.pendiente), fecha: d.fecha, fechaIso: d.fechaIso };
 
-                var ruta = "{{ url('/admin/reingreso/tabla') }}/" + idproyecto;
-
-                openLoading();
-                $('#tablaDatatable').load(ruta, function (response, status) {
-                    closeLoading();
-
-                    if (status === 'error') {
-                        toastr.error('Error al cargar los datos');
-                        return;
-                    }
-
-                    // La parcial debe tener exactamente un <table id="tabla">
-                    initDataTable();
-                });
-            }
-
-            $('#select-proyecto').on('change', cargarTabla);
-
-            // Exponer recarga para después de guardar
-            window.recargar = function () {
-                cargarTabla();
-            };
-        });
-    </script>
-
-    <script>
-
-        function modalReingreso(id, pendiente, material){
-            document.getElementById("formulario-reingreso").reset();
-
-            $('#id-detalle-reingreso').val(id);
-            $('#material-reingreso').val(material);
-            $('#max-reingreso').text(pendiente);
-            $('#cantidad-reingreso').attr('max', pendiente);
-            $('#fecha-reingreso').val("{{ date('Y-m-d') }}");
+            $('#material-reingreso').text(d.material);
+            $('#medida-reingreso').text(d.medida ? '(' + d.medida + ')' : '');
+            $('#salida-reingreso').text('Salida #' + d.salida + ' del ' + d.fecha);
+            $('#max-reingreso').text(actual.pendiente.toLocaleString('en-US'));
+            $('#cantidad-reingreso').attr('max', actual.pendiente);
+            $('#fecha-reingreso').attr('min', actual.fechaIso).attr('max', hoy()).val(hoy());
 
             $('#modalReingreso').modal('show');
         }
 
-        function guardarReingreso(){
-            var id            = document.getElementById('id-detalle-reingreso').value;
-            var cantidad      = document.getElementById('cantidad-reingreso').value;
-            var fecha         = document.getElementById('fecha-reingreso').value;
-            var justificacion = document.getElementById('justificacion-reingreso').value.trim();
-            var archivo       = document.getElementById('archivo-reingreso');
-            var maximo        = parseInt(document.getElementById('max-reingreso').textContent);
+        function hoy() {
+            var f = new Date();
+            return f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0');
+        }
 
-            if(cantidad === ''){
-                toastr.error('Cantidad es requerida');
-                return;
-            }
+        function reingresarTodo() {
+            $('#cantidad-reingreso').val(actual.pendiente);
+        }
 
-            if(!/^[0-9]+$/.test(cantidad) || parseInt(cantidad) < 1){
-                toastr.error('Cantidad debe ser un número entero mayor a 0');
-                return;
-            }
+        function guardarReingreso() {
+            var cantidad      = $('#cantidad-reingreso').val();
+            var fecha         = $('#fecha-reingreso').val();
+            var justificacion = $('#justificacion-reingreso').val().trim();
+            var archivo       = document.getElementById('archivo-reingreso').files[0];
 
-            if(parseInt(cantidad) > maximo){
-                toastr.error('La cantidad no puede ser mayor a ' + maximo);
-                return;
-            }
+            if (!/^\d+$/.test(cantidad) || Number(cantidad) < 1) { toastr.error('Cantidad debe ser un número entero mayor que cero'); return; }
+            if (Number(cantidad) > actual.pendiente) { toastr.error('La cantidad no puede ser mayor a ' + actual.pendiente); return; }
+            if (!fecha) { toastr.error('Fecha es requerida'); return; }
+            if (fecha < actual.fechaIso) { toastr.error('La fecha no puede ser anterior a la salida (' + actual.fecha + ')'); return; }
+            if (fecha > hoy()) { toastr.error('La fecha no puede ser futura'); return; }
+            if (justificacion.length < 5) { toastr.error('Justificación debe tener al menos 5 caracteres'); return; }
 
-            if(fecha === ''){
-                toastr.error('Fecha es requerida');
-                return;
-            }
-
-            if(justificacion === ''){
-                toastr.error('Justificación es requerida');
-                return;
-            }
-
-            if(justificacion.length < 5){
-                toastr.error('Justificación debe tener al menos 5 caracteres');
-                return;
-            }
-
-            if(justificacion.length > 1000){
-                toastr.error('Justificación máximo 1000 caracteres');
-                return;
-            }
-
-            if(archivo.files.length > 0){
-                var file = archivo.files[0];
-                var permitidos = ['application/pdf', 'image/jpeg', 'image/png'];
-
-                if(!permitidos.includes(file.type)){
+            if (archivo) {
+                if (!['application/pdf', 'image/jpeg', 'image/png'].includes(archivo.type)) {
                     toastr.error('Formato de archivo no permitido (PDF, JPG o PNG)');
                     return;
                 }
-
-                if(file.size > 5 * 1024 * 1024){
-                    toastr.error('El archivo no puede pesar más de 5 MB');
-                    return;
-                }
+                if (archivo.size > 5 * 1024 * 1024) { toastr.error('El archivo no puede pesar más de 5 MB'); return; }
             }
 
-            openLoading();
             var formData = new FormData();
-            formData.append('id_salida_detalle', id);
+            formData.append('id_salida_detalle', actual.id);
             formData.append('cantidad', cantidad);
             formData.append('fecha', fecha);
             formData.append('justificacion', justificacion);
+            if (archivo) formData.append('archivo', archivo);
 
-            if(archivo.files.length > 0){
-                formData.append('archivo', archivo.files[0]);
-            }
-
-            axios.post(urlAdmin+'/admin/reingreso/nuevo', formData, {
-            })
-                .then((response) => {
+            openLoading();
+            axios.post(urlAdmin + '/admin/reingreso/nuevo', formData)
+                .then(function (response) {
                     closeLoading();
-
-                    if(response.data.success === 1){
+                    if (response.data.success === 1) {
                         toastr.success('Reingreso registrado correctamente');
                         $('#modalReingreso').modal('hide');
                         recargar();
-                    }
-                    else if(response.data.success === 2){
-                        toastr.error('Solo se pueden reingresar ' + response.data.maximo + ' unidades como máximo');
-                    }
-                    else if(response.data.success === 3){
-                        toastr.error('El proyecto ya fue transferido, no se permiten reingresos');
-                    }
-                    else if(response.data.success === 4){
-                        toastr.error('Esta salida fue una transferencia a otro proyecto y no se puede reingresar');
-                    }
-                    else if(response.data.success === 0){
-                        toastr.error(response.data.mensaje);
-                    }
-                    else {
-                        toastr.error('Error al registrar');
+                    } else {
+                        toastr.error(response.data.mensaje || 'Error al registrar');
                     }
                 })
-                .catch((error) => {
-                    toastr.error('Error al registrar');
+                .catch(function () {
                     closeLoading();
+                    toastr.error('Error al registrar');
                 });
         }
-
     </script>
 
 @endsection

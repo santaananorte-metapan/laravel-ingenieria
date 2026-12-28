@@ -279,7 +279,7 @@ class ReportesReingresoController extends Controller
     </tr>
     <tr>
         <td style='font-size:12px;'>" . date('d-m-Y', strtotime($f->fecha)) . "</td>
-        <td style='font-size:12px;'>Fecha: " . date('d-m-Y', strtotime($f->fecha_salida)) . ")</td>
+        <td style='font-size:12px;'>Fecha: " . date('d-m-Y', strtotime($f->fecha_salida)) . "</td>
         <td style='font-size:12px;'>" . e($f->justificacion) . "</td>
     </tr>
 </tbody>

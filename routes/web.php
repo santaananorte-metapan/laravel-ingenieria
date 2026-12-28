@@ -12,6 +12,7 @@ use App\Http\Controllers\Sistema\RepuestosController;
 use App\Http\Controllers\Sistema\TipoProyectoController;
 use App\Http\Controllers\Sistema\SalidasController;
 use App\Http\Controllers\Sistema\HistorialController;
+use App\Http\Controllers\Sistema\FirmasController;
 use App\Http\Controllers\Sistema\ReportesController;
 use App\Http\Controllers\Sistema\ReservasController;
 use App\Http\Controllers\Sistema\HistorialTransferenciaController;
@@ -25,32 +26,44 @@ Route::get('/', [LoginController::class,'vistaLoginForm'])->name('login.admin');
 Route::post('/login', [LoginController::class, 'login']);
 Route::post('/logout', [LoginController::class, 'logout'])->name('admin.logout');
 
+// --- RECUPERAR CONTRASEÑA ---
+Route::get('/recuperar-clave', [LoginController::class, 'vistaRecuperar'])->name('password.request');
+Route::post('/recuperar-clave', [LoginController::class, 'enviarEnlace'])->name('password.email')->middleware('throttle:6,1');
+Route::get('/restablecer-clave/{token}', [LoginController::class, 'vistaRestablecer'])->name('password.reset');
+Route::post('/restablecer-clave', [LoginController::class, 'restablecer'])->name('password.update')->middleware('throttle:6,1');
+
 Route::middleware('auth:admin')->group(function () {
 
-    // --- ROLES ---
-    Route::get('/admin/roles/index', [RolesController::class,'index'])->name('admin.roles.index');
-    Route::get('/admin/roles/tabla', [RolesController::class,'tablaRoles']);
-    Route::get('/admin/roles/lista/permisos/{id}', [RolesController::class,'vistaPermisos']);
-    Route::get('/admin/roles/permisos/tabla/{id}', [RolesController::class,'tablaRolesPermisos']);
-    Route::post('/admin/roles/permiso/borrar', [RolesController::class, 'borrarPermiso']);
-    Route::post('/admin/roles/permiso/agregar', [RolesController::class, 'agregarPermiso']);
-    Route::get('/admin/roles/permisos/lista', [RolesController::class,'listaTodosPermisos']);
-    Route::get('/admin/roles/permisos-todos/tabla', [RolesController::class,'tablaTodosPermisos']);
-    Route::post('/admin/roles/borrar-global', [RolesController::class, 'borrarRolGlobal']);
+    // ===== SOLO ADMINISTRADOR: roles, permisos y usuarios =====
+    Route::middleware('can:sidebar.roles.y.permisos')->group(function () {
 
-    // --- PERMISOS ---
-    Route::get('/admin/permisos/index', [PermisoController::class,'index'])->name('admin.permisos.index');
-    Route::get('/admin/permisos/tabla', [PermisoController::class,'tablaUsuarios']);
-    Route::post('/admin/permisos/nuevo-usuario', [PermisoController::class, 'nuevoUsuario']);
-    Route::post('/admin/permisos/info-usuario', [PermisoController::class, 'infoUsuario']);
-    Route::post('/admin/permisos/editar-usuario', [PermisoController::class, 'editarUsuario']);
-    Route::post('/admin/permisos/nuevo-rol', [PermisoController::class, 'nuevoRol']);
-    Route::post('/admin/permisos/extra-nuevo', [PermisoController::class, 'nuevoPermisoExtra']);
-    Route::post('/admin/permisos/extra-borrar', [PermisoController::class, 'borrarPermisoGlobal']);
+        // --- ROLES ---
+        Route::get('/admin/roles/index', [RolesController::class,'index'])->name('admin.roles.index');
+        Route::get('/admin/roles/tabla', [RolesController::class,'tablaRoles']);
+        Route::get('/admin/roles/lista/permisos/{id}', [RolesController::class,'vistaPermisos']);
+        Route::get('/admin/roles/permisos/tabla/{id}', [RolesController::class,'tablaRolesPermisos']);
+        Route::post('/admin/roles/permiso/borrar', [RolesController::class, 'borrarPermiso']);
+        Route::post('/admin/roles/permiso/agregar', [RolesController::class, 'agregarPermiso']);
+        Route::get('/admin/roles/permisos/lista', [RolesController::class,'listaTodosPermisos']);
+        Route::get('/admin/roles/permisos-todos/tabla', [RolesController::class,'tablaTodosPermisos']);
+        Route::post('/admin/roles/borrar-global', [RolesController::class, 'borrarRolGlobal']);
+
+        // --- PERMISOS ---
+        Route::get('/admin/permisos/index', [PermisoController::class,'index'])->name('admin.permisos.index');
+        Route::get('/admin/permisos/tabla', [PermisoController::class,'tablaUsuarios']);
+        Route::post('/admin/permisos/nuevo-usuario', [PermisoController::class, 'nuevoUsuario']);
+        Route::post('/admin/permisos/info-usuario', [PermisoController::class, 'infoUsuario']);
+        Route::post('/admin/permisos/editar-usuario', [PermisoController::class, 'editarUsuario']);
+        Route::post('/admin/permisos/borrar-usuario', [PermisoController::class, 'borrarUsuario']);
+        Route::post('/admin/permisos/nuevo-rol', [PermisoController::class, 'nuevoRol']);
+        Route::post('/admin/permisos/extra-nuevo', [PermisoController::class, 'nuevoPermisoExtra']);
+        Route::post('/admin/permisos/extra-borrar', [PermisoController::class, 'borrarPermisoGlobal']);
+    });
 
     // --- PERFIL ---
     Route::get('/admin/editar-perfil/index', [PerfilController::class,'indexEditarPerfil'])->name('admin.perfil');
     Route::post('/admin/editar-perfil/actualizar', [PerfilController::class, 'editarUsuario']);
+    Route::post('/admin/editar-perfil/correo', [PerfilController::class, 'editarCorreo']);
 
     Route::get('sin-permisos', [ControlController::class,'indexSinPermiso'])->name('no.permisos.index');
 
@@ -62,8 +75,8 @@ Route::middleware('auth:admin')->group(function () {
     Route::get('/admin/unidadmedida/index', [ConfiguracionController::class,'indexUnidadMedida'])->name('admin.unidadmedida.index');
     Route::get('/admin/unidadmedida/tabla/index', [ConfiguracionController::class,'tablaUnidadMedida']);
     Route::post('/admin/unidadmedida/nuevo', [ConfiguracionController::class, 'nuevaUnidadMedida']);
-    Route::post('/admin/unidadmedida/informacion', [ConfiguracionController::class, 'informacionUnidadMedida']);
     Route::post('/admin/unidadmedida/editar', [ConfiguracionController::class, 'editarUnidadMedida']);
+    Route::post('/admin/unidadmedida/borrar', [ConfiguracionController::class, 'borrarUnidadMedida']);
 
     // --- DEPARTAMENTOS ---
     Route::get('/admin/departamentos/index', [ConfiguracionController::class,'indexDepartamentos'])->name('admin.departamentos.index');
@@ -71,6 +84,7 @@ Route::middleware('auth:admin')->group(function () {
     Route::post('/admin/departamentos/nuevo', [ConfiguracionController::class, 'nuevaDepartamentos']);
     Route::post('/admin/departamentos/informacion', [ConfiguracionController::class, 'informacionDepartamentos']);
     Route::post('/admin/departamentos/editar', [ConfiguracionController::class, 'editarDepartamentos']);
+    Route::post('/admin/departamentos/borrar', [ConfiguracionController::class, 'borrarDepartamentos']);
 
     // --- RUBRO ---
     Route::get('/admin/rubro/index', [ConfiguracionController::class,'indexRubro'])->name('admin.rubro.index');
@@ -78,6 +92,7 @@ Route::middleware('auth:admin')->group(function () {
     Route::post('/admin/rubro/nuevo', [ConfiguracionController::class, 'nuevaRubro']);
     Route::post('/admin/rubro/informacion', [ConfiguracionController::class, 'informacionRubro']);
     Route::post('/admin/rubro/editar', [ConfiguracionController::class, 'editarRubro']);
+    Route::post('/admin/rubro/borrar', [ConfiguracionController::class, 'borrarRubro']);
 
     // --- CUENTA ---
     Route::get('/admin/cuenta/index', [ConfiguracionController::class, 'indexCuenta'])->name('admin.cuenta.index');
@@ -85,6 +100,7 @@ Route::middleware('auth:admin')->group(function () {
     Route::post('/admin/cuenta/nuevo', [ConfiguracionController::class, 'nuevaCuenta']);
     Route::post('/admin/cuenta/informacion', [ConfiguracionController::class, 'informacionCuenta']);
     Route::post('/admin/cuenta/editar', [ConfiguracionController::class, 'editarCuenta']);
+    Route::post('/admin/cuenta/borrar', [ConfiguracionController::class, 'borrarCuenta']);
 
     // --- OBJETO ESPECIFICO ---
     Route::get('/admin/objetoespecifico/index', [ConfiguracionController::class, 'indexObjetoEspecifico'])->name('admin.objetoespecifico.index');
@@ -92,13 +108,15 @@ Route::middleware('auth:admin')->group(function () {
     Route::post('/admin/objetoespecifico/nuevo', [ConfiguracionController::class, 'nuevaObjetoEspecifico']);
     Route::post('/admin/objetoespecifico/informacion', [ConfiguracionController::class, 'informacionObjetoEspecifico']);
     Route::post('/admin/objetoespecifico/editar', [ConfiguracionController::class, 'editarObjetoEspecifico']);
+    Route::post('/admin/objetoespecifico/borrar', [ConfiguracionController::class, 'borrarObjetoEspecifico']);
 
     // --- INVENTARIO ---
     Route::get('/admin/inventario/index', [RepuestosController::class,'index'])->name('admin.materiales.index');
     Route::get('/admin/inventario/tabla/index', [RepuestosController::class,'tablaMateriales']);
     Route::post('/admin/inventario/nuevo', [RepuestosController::class, 'nuevoMaterial']);
-    Route::post('/admin/inventario/informacion', [RepuestosController::class, 'informacionMaterial']);
     Route::post('/admin/inventario/editar', [RepuestosController::class, 'editarMaterial']);
+    Route::post('/admin/inventario/borrar', [RepuestosController::class, 'borrarMaterial']);
+    Route::post('/admin/inventario/juntar', [RepuestosController::class, 'juntarMateriales']);
 
     // --- REGISTRO DE UN PROYECTO ---
     Route::get('/admin/proyecto/index', [TipoProyectoController::class,'index'])->name('admin.tiposproyecto.index');
@@ -106,6 +124,7 @@ Route::middleware('auth:admin')->group(function () {
     Route::post('/admin/proyecto/nuevo', [TipoProyectoController::class, 'nuevoProyecto']);
     Route::post('/admin/proyecto/informacion', [TipoProyectoController::class, 'informacionProyecto']);
     Route::post('/admin/proyecto/editar', [TipoProyectoController::class, 'editarProyecto']);
+    Route::post('/admin/proyecto/borrar', [TipoProyectoController::class, 'borrarProyecto']);
 
     // --- REGISTRAR ENTRADA ---
     Route::get('/admin/registro/entrada', [RepuestosController::class,'indexRegistroEntrada'])->name('admin.entrada.registro.index');
@@ -116,6 +135,7 @@ Route::middleware('auth:admin')->group(function () {
 
     // --- REGISTRAR SALIDA ---
     Route::get('/admin/registro/salida', [SalidasController::class,'indexRegistroSalida'])->name('admin.salida.registro.index');
+    Route::post('/admin/salida/existencias', [SalidasController::class,'existenciasProyecto']);
     Route::post('/admin/salida/guardar',  [SalidasController::class,'guardarSalida']);
     Route::post('/admin/buscar/material/disponible',  [SalidasController::class,'buscadorMaterialDisponible']);
     Route::post('/admin/buscar/material/disponibilidad', [SalidasController::class, 'infoBodegaMaterialDetalleFila']);
@@ -233,8 +253,6 @@ Route::middleware('auth:admin')->group(function () {
     Route::get('/admin/reporte/cerrado/lote/pdf/{id}',
         [ReportesController::class, 'reporteLoteCerrado']);
 
-    Route::post('/admin/firmas/proyectos/completado/actualizar', [ReportesController::class, 'actualizarFirmasSobrantes']);
-    Route::post('/admin/firmas/proyectos/traspaso/actualizar', [ReportesController::class, 'actualizarFirmasTraspaso']);
 
     // --- REPORTE / VER LOS MATERIALES QUE SOBRARON DE UN PROYECTO COMPLETADO
     Route::get('/admin/reporte/inventario/sobranteterminado/proy/{idtrans}', [ReportesController::class,'reporteProyectoTerminado']);
@@ -253,16 +271,18 @@ Route::middleware('auth:admin')->group(function () {
     // --- REPORTE / PROYECTO CERRADO - INVENTARIO QUE SOBRO
     Route::get('/admin/reporte/proyectos/codigos', [ReportesController::class,'vistaReporteSobranteProyectoCerrado'])->name('reporte.proyecto.cerrado.index');
     Route::post('/admin/reporte/proyectos/cerrado/pdf', [ReportesController::class, 'vistaPDFReporteSobranteProyectoCerrado']);
-    Route::post('/admin/firmas/proyectos/cerrado/actualizar', [ReportesController::class, 'actualizarFirmasReporteCerrado']);
 
     // --- REPORTE /POR PERIODOS
     Route::get('/admin/reporte/proyectos/periodos', [ReportesController::class,'vistaReportePorPeriodos'])->name('reporte.proyecto.porperiodos.index');
     Route::post('/admin/reporte/proyectos/periodos/pdf', [ReportesController::class, 'vistaPDFReportePorPeriodos']);
-    Route::post('/admin/firmas/proyectos/periodos/actualizar', [ReportesController::class, 'actualizarFirmasReportePeriodos']);
 
-    // --- ACTUALIZAR FIRMAS LAS DISTANCIAS DE LOS REPORTES ---
-    Route::post('/admin/informacion/actualizar/px', [ReportesController::class, 'actualizarPxInformacionGeneral'])
-        ->name('admin.informacion.actualizar.px');
+    // --- REPORTE / FIRMAS: textos y espaciados de cada reporte ---
+    Route::middleware('can:sidebar.reportes')->group(function () {
+        Route::get('/admin/reporte/firmas', [FirmasController::class, 'index'])->name('reporte.firmas.index');
+        Route::post('/admin/reporte/firmas/vista', [FirmasController::class, 'vista']);
+        Route::post('/admin/reporte/firmas/pdf', [FirmasController::class, 'pdf']);
+        Route::post('/admin/reporte/firmas/guardar', [FirmasController::class, 'guardar']);
+    });
 
     // --- REPORTE SALIDA TALONARIO ---
     Route::post('/admin/reporte/talonario/salida', [ReportesController::class, 'pdfReporteSalidaTalonario']);

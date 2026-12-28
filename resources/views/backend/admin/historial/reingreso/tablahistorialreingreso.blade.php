@@ -1,100 +1,73 @@
-<div class="row mb-3">
-    <div class="col-md-3">
-        <div class="info-box mb-0">
-            <span class="info-box-icon bg-warning"><i class="fas fa-undo"></i></span>
-            <div class="info-box-content">
-                <span class="info-box-text">Reingresos</span>
-                <span class="info-box-number">{{ $lista->count() }}</span>
-            </div>
-        </div>
+@if($lista->isEmpty())
+    <div class="text-center text-muted py-5">
+        <i class="fas fa-inbox fa-2x mb-2 d-block"></i>
+        No se encontraron reingresos con los filtros seleccionados.
     </div>
-    <div class="col-md-3">
-        <div class="info-box mb-0">
-            <span class="info-box-icon bg-info"><i class="fas fa-boxes"></i></span>
-            <div class="info-box-content">
-                <span class="info-box-text">Unidades reingresadas</span>
-                <span class="info-box-number">{{ number_format($totalCantidad) }}</span>
-            </div>
-        </div>
+@else
+    <div class="resumen">
+        <div><span class="field-label">Reingresos</span><b>{{ number_format($lista->count()) }}</b></div>
+        <div><span class="field-label">Unidades reingresadas</span><b>{{ number_format($totalCantidad) }}</b></div>
+        <div><span class="field-label">Valor reingresado</span><b class="text-success">${{ number_format($totalDinero, 2) }}</b></div>
     </div>
-    <div class="col-md-3">
-        <div class="info-box mb-0">
-            <span class="info-box-icon bg-success"><i class="fas fa-dollar-sign"></i></span>
-            <div class="info-box-content">
-                <span class="info-box-text">Valor reingresado</span>
-                <span class="info-box-number">$ {{ number_format($totalDinero, 2) }}</span>
-            </div>
-        </div>
-    </div>
-</div>
 
-<table id="tabla" class="table table-bordered table-striped table-sm" style="width:100%">
-    <thead>
-    <tr>
-        <th>Fecha reingreso</th>
-        <th>Proyecto</th>
-        <th>Salida #</th>
-        <th>Fecha salida</th>
-        <th>Material</th>
-        <th>Unidad</th>
-        <th class="text-center">Cantidad</th>
-        <th class="text-right">Precio unit.</th>
-        <th class="text-right">Total</th>
-        <th style="min-width:220px;">Justificación</th>
-        <th class="text-center">Documento</th>
-        <th class="text-center" style="width:150px;">Acción</th>
-    </tr>
-    </thead>
-    <tbody>
-    @foreach($lista as $fila)
-        <tr>
-            <td>{{ $fila->fecha_fmt }}</td>
-            <td>{{ $fila->proyecto }}</td>
-            <td>{{ $fila->id_salida }}</td>
-            <td>{{ $fila->fecha_salida_fmt }}</td>
-            <td>{{ $fila->material }}</td>
-            <td>{{ $fila->medida }}</td>
-            <td class="text-center"><strong>{{ $fila->cantidad }}</strong></td>
-            <td class="text-right">$ {{ number_format($fila->precio, 4) }}</td>
-            <td class="text-right">$ {{ number_format($fila->total, 2) }}</td>
-            <td>{{ $fila->justificacion }}</td>
-            <td class="text-center">
-                @if($fila->url_archivo)
-                    <a href="{{ $fila->url_archivo }}" target="_blank" rel="noopener"
-                       class="btn btn-info btn-xs">
-                        <i class="fas {{ $fila->es_pdf ? 'fa-file-pdf' : 'fa-image' }}"></i> Ver
-                    </a>
-                @else
-                    <span class="text-muted">—</span>
-                @endif
-            </td>
-            <td class="text-center" style="white-space:nowrap;">
-                @if($fila->puede_editar)
-                    <button type="button" class="btn btn-primary btn-xs"
-                            onclick="abrirEditarReingreso({{ $fila->id }})">
-                        <i class="fas fa-edit"></i> Editar
-                    </button>
-                @else
-                    <button type="button" class="btn btn-secondary btn-xs"
-                            onclick="mostrarMotivo('No se puede editar: el proyecto ya fue cerrado y este reingreso forma parte del cierre.')">
-                        <i class="fas fa-lock"></i> Editar
-                    </button>
-                @endif
-
-                @if($fila->motivo)
-                    <button type="button" class="btn btn-secondary btn-xs"
-                            title="Ver por qué no se puede eliminar"
-                            onclick="mostrarMotivo(@js($fila->motivo))">
-                        <i class="fas fa-lock"></i> Eliminar
-                    </button>
-                @else
-                    <button type="button" class="btn btn-danger btn-xs"
-                            onclick="eliminarReingreso({{ $fila->id }}, @js($fila->material), {{ $fila->cantidad }})">
-                        <i class="fas fa-trash"></i> Eliminar
-                    </button>
-                @endif
-            </td>
-        </tr>
-    @endforeach
-    </tbody>
-</table>
+    <div class="table-responsive">
+        <table id="tabla" class="table table-bordered tabla-azul" style="width: 100%">
+            <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Proyecto</th>
+                <th>Material</th>
+                <th class="text-right">Cantidad</th>
+                <th class="text-right">Precio Unit.</th>
+                <th class="text-right">Total</th>
+                <th>Salida</th>
+                <th>Justificación</th>
+                <th class="text-center">Opciones</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach($lista as $fila)
+                <tr>
+                    <td class="text-nowrap" data-order="{{ $fila->fecha }}">{{ $fila->fecha_fmt }}</td>
+                    <td class="celda-proyecto">{{ $fila->proyecto }}</td>
+                    <td class="celda-material">{{ $fila->material }}</td>
+                    <td class="text-right" data-order="{{ $fila->cantidad }}" data-search="{{ $fila->cantidad }} {{ $fila->medida }}">{{ number_format($fila->cantidad) }}<br><small class="text-muted">{{ $fila->medida }}</small></td>
+                    <td class="text-right text-nowrap" data-order="{{ $fila->precio }}">${{ preg_replace('/(\.\d\d)0+$|(\.\d\d\d)0$/', '$1$2', number_format($fila->precio, 4)) }}</td>
+                    <td class="text-right text-nowrap" data-order="{{ $fila->total }}">${{ number_format($fila->total, 2) }}</td>
+                    <td class="text-nowrap" data-order="{{ $fila->fecha_salida }}" data-search="{{ $fila->fecha_salida_fmt }} #{{ $fila->id_salida }}">{{ $fila->fecha_salida_fmt }}<br><small class="text-muted">#{{ $fila->id_salida }}</small></td>
+                    <td class="celda-descripcion">{{ $fila->justificacion }}</td>
+                    <td class="text-center text-nowrap">
+                        @if($fila->url_archivo)
+                            <a href="{{ $fila->url_archivo }}" target="_blank" rel="noopener" title="Ver el documento de respaldo" class="btn btn-info btn-xs">
+                                <i class="fas {{ $fila->es_pdf ? 'fa-file-pdf' : 'fa-image' }}"></i> Ver
+                            </a>
+                        @endif
+                        @if(!$fila->puede_editar)
+                            <button type="button" class="btn btn-secondary btn-xs" onclick="avisar('Proyecto cerrado', this.dataset.motivo)"
+                                    data-motivo="El proyecto ya fue cerrado y este reingreso forma parte del cierre: no se puede editar ni borrar.">
+                                <i class="fas fa-lock"></i> Cerrado
+                            </button>
+                        @else
+                            <button type="button" class="btn btn-primary btn-xs" onclick="modalEditar({{ $fila->id }})">
+                                <i class="fas fa-edit"></i> Editar
+                            </button>
+                            @if($fila->motivo)
+                                <button type="button" class="btn btn-secondary btn-xs" title="Ver por qué no se puede borrar"
+                                        data-motivo="{{ $fila->motivo }}" onclick="avisar('No se puede borrar', this.dataset.motivo)">
+                                    <i class="fas fa-lock"></i> Borrar
+                                </button>
+                            @else
+                                <button type="button" class="btn btn-danger btn-xs" onclick="eliminar(this)"
+                                        data-id="{{ $fila->id }}" data-material="{{ $fila->material }}" data-cantidad="{{ $fila->cantidad }}"
+                                        data-documento="{{ $fila->archivo ? 1 : 0 }}">
+                                    <i class="fas fa-trash"></i> Borrar
+                                </button>
+                            @endif
+                        @endif
+                    </td>
+                </tr>
+            @endforeach
+            </tbody>
+        </table>
+    </div>
+@endif

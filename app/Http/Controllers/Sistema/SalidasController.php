@@ -116,6 +116,44 @@ class SalidasController extends Controller
     }
 
 
+    /** Materiales que aún tienen existencias en un proyecto (Registro de Salidas). */
+    public function existenciasProyecto(Request $request)
+    {
+        if (!$request->id_proyecto) {
+            return ['success' => 0];
+        }
+
+        // Disponible = inicial - (salidas - reingresos)
+        $disponible = 'SUM(ed.cantidad_inicial - COALESCE(sd.total_salido, 0))';
+
+        $materiales = DB::table('entradas_detalle as ed')
+            ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
+            ->join('materiales as m', 'm.id', '=', 'ed.id_material')
+            ->leftJoin('unidadmedida as u', 'u.id', '=', 'm.id_medida')
+            ->leftJoin(
+                DB::raw('(
+                SELECT sd.id_entrada_detalle,
+                       SUM(sd.cantidad_salida - COALESCE(rei.total, 0)) as total_salido
+                FROM salidas_detalle sd
+                LEFT JOIN (
+                    SELECT id_salida_detalle, SUM(cantidad) as total
+                    FROM salidas_detalle_reingreso
+                    GROUP BY id_salida_detalle
+                ) rei ON rei.id_salida_detalle = sd.id
+                GROUP BY sd.id_entrada_detalle
+            ) as sd'),
+                'sd.id_entrada_detalle', '=', 'ed.id'
+            )
+            ->where('e.id_tipoproyecto', $request->id_proyecto)
+            ->groupBy('m.id', 'm.nombre', 'u.nombre')
+            ->havingRaw("$disponible > 0")
+            ->orderBy('m.nombre')
+            ->select('m.id', 'm.nombre', 'u.nombre as medida', DB::raw("$disponible as disponible"))
+            ->get();
+
+        return ['success' => 1, 'materiales' => $materiales];
+    }
+
     public function infoBodegaMaterialDetalleFila(Request $request)
     {
         $regla = ['id' => 'required'];
@@ -136,9 +174,15 @@ class SalidasController extends Controller
         $listado = DB::table('entradas_detalle as ed')
             ->leftJoin(
                 DB::raw('(
-                SELECT id_entrada_detalle, SUM(cantidad_salida) as total_salido
-                FROM salidas_detalle
-                GROUP BY id_entrada_detalle
+                SELECT sd.id_entrada_detalle,
+                       SUM(sd.cantidad_salida - COALESCE(rei.total, 0)) as total_salido
+                FROM salidas_detalle sd
+                LEFT JOIN (
+                    SELECT id_salida_detalle, SUM(cantidad) as total
+                    FROM salidas_detalle_reingreso
+                    GROUP BY id_salida_detalle
+                ) rei ON rei.id_salida_detalle = sd.id
+                GROUP BY sd.id_entrada_detalle
             ) as sd'),
                 'sd.id_entrada_detalle', '=', 'ed.id'
             )
@@ -155,7 +199,7 @@ class SalidasController extends Controller
             )
             ->where('ed.id_material', $request->id)
             ->when($idProyecto, fn($q) => $q->where('e.id_tipoproyecto', $idProyecto)) // 👈
-            ->havingRaw('cantidadActual > 0')
+            ->whereRaw('(ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) > 0')
             ->orderBy('ed.id')
             ->get();
 
@@ -196,15 +240,15 @@ class SalidasController extends Controller
             return ['success' => 1];
         }
 
-        // ── Validar que el proyecto no esté cerrado ──
-        $proyecto = Tipoproyecto::find($request->proyecto);
-        if (!$proyecto || $proyecto->transferido == 1) {
-            return ['success' => 3]; // proyecto cerrado
-        }
-
         // ✅ Agrupar por id_entrada_detalle y sumar cantidades del mismo lote
         $agrupado = [];
         foreach ($contenedor as $item) {
+            // Cantidades: enteros mayores que cero
+            if (empty($item['infoIdEntradaDeta'])
+                || filter_var($item['infoCantidad'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                return ['success' => 0];
+            }
+
             $id = $item['infoIdEntradaDeta'];
             if (!isset($agrupado[$id])) {
                 $agrupado[$id] = 0;
@@ -215,15 +259,40 @@ class SalidasController extends Controller
         DB::beginTransaction();
 
         try {
+            // Bloquear los lotes ANTES de cualquier otra lectura: en MySQL la primera
+            // lectura fija la foto de los datos, y el stock se validaría con cifras viejas.
+            // Ordenados por id para que dos usuarios no se bloqueen entre sí.
+            $lotes = EntradasDetalle::whereIn('id', array_keys($agrupado))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            // ── Validar que el proyecto no esté cerrado ──
+            $proyecto = TipoProyecto::find($request->proyecto);
+            if (!$proyecto || $proyecto->transferido == 1) {
+                DB::rollback();
+                return ['success' => 3]; // proyecto cerrado
+            }
+
+            // ── Cada lote debe existir y ser del proyecto seleccionado ──
+            $entradasProyecto = Entradas::where('id_tipoproyecto', $proyecto->id)
+                ->whereIn('id', $lotes->pluck('id_entradas'))
+                ->pluck('id')
+                ->all();
+
+            foreach (array_keys($agrupado) as $idEntradaDetalle) {
+                $lote = $lotes->get($idEntradaDetalle);
+
+                if (!$lote || !in_array($lote->id_entradas, $entradasProyecto)) {
+                    DB::rollback();
+                    return ['success' => 5];
+                }
+            }
+
             $fila = 1;
             // ── Validar disponibilidad ──
             foreach ($agrupado as $idEntradaDetalle => $cantidadSalida) {
-
-                // Bloquea el lote mientras se valida y se guarda
-                DB::table('entradas_detalle')
-                    ->where('id', $idEntradaDetalle)
-                    ->lockForUpdate()
-                    ->first();
 
                 // Disponible = inicial - (salidas - reingresos)
                 $disponible = DB::table('entradas_detalle as ed')
@@ -566,7 +635,7 @@ class SalidasController extends Controller
         $rules = [
             'fecha'            => 'required',
             'proyecto_cerrado' => 'required',
-            'tipo_destino'     => 'required',
+            'tipo_destino'     => 'required|in:proyecto,general',
             'contenedorArray'  => 'required',
         ];
 
@@ -590,6 +659,24 @@ class SalidasController extends Controller
                 return ['success' => 1];
             }
 
+            // Cantidades: enteros mayores que cero
+            foreach ($contenedor as $item) {
+                if (empty($item['infoIdEntradaDeta'])
+                    || filter_var($item['infoCantidad'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                    DB::rollback();
+                    return ['success' => 0];
+                }
+            }
+
+            // Bloquear los lotes ANTES de cualquier otra lectura: en MySQL la primera
+            // lectura fija la foto de los datos, y el stock se validaría con cifras viejas.
+            // Ordenados por id para que dos usuarios no se bloqueen entre sí.
+            $lotes = EntradasDetalle::whereIn('id', array_column($contenedor, 'infoIdEntradaDeta'))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
             // ── Blindaje: el proyecto origen debe estar CERRADO ──────────
             $proyOrigen = TipoProyecto::find($proyectoCerrado);
 
@@ -608,6 +695,21 @@ class SalidasController extends Controller
                     'success'      => 6,
                     'fecha_cierre' => $fechaCierre->format('d/m/Y'),
                 ];
+            }
+
+            // ── Blindaje: cada lote debe existir y ser del proyecto origen ──
+            $entradasOrigen = Entradas::where('id_tipoproyecto', $proyectoCerrado)
+                ->whereIn('id', $lotes->pluck('id_entradas'))
+                ->pluck('id')
+                ->all();
+
+            foreach ($contenedor as $item) {
+                $lote = $lotes->get($item['infoIdEntradaDeta']);
+
+                if (!$lote || !in_array($lote->id_entradas, $entradasOrigen)) {
+                    DB::rollback();
+                    return ['success' => 2];
+                }
             }
 
             // Datos acta
@@ -679,12 +781,7 @@ class SalidasController extends Controller
                     $idEntradaDetalle = $item['infoIdEntradaDeta'];
                     $cantidad         = (int)$item['infoCantidad'];
 
-                    $entradaDetalle = EntradasDetalle::find($idEntradaDetalle);
-
-                    if (!$entradaDetalle) {
-                        DB::rollback();
-                        return ['success' => 2];
-                    }
+                    $entradaDetalle   = $lotes->get($idEntradaDetalle);
 
                     $libre = $this->stockLibreEntradaDetalle($entradaDetalle);
 
@@ -714,6 +811,7 @@ class SalidasController extends Controller
                     $entradaDet->id_material      = $entradaDetalle->id_material;
                     $entradaDet->cantidad_inicial = $cantidad;
                     $entradaDet->precio           = $entradaDetalle->precio;
+                    $entradaDet->codigo           = $entradaDetalle->codigo;
                     $entradaDet->nombre           = $infoMaterial
                         ? $infoMaterial->nombre
                         : $entradaDetalle->nombre;
@@ -770,12 +868,7 @@ class SalidasController extends Controller
                     $idEntradaDetalle = $item['infoIdEntradaDeta'];
                     $cantidad         = (int)$item['infoCantidad'];
 
-                    $entradaDetalle = EntradasDetalle::find($idEntradaDetalle);
-
-                    if (!$entradaDetalle) {
-                        DB::rollback();
-                        return ['success' => 2];
-                    }
+                    $entradaDetalle   = $lotes->get($idEntradaDetalle);
 
                     // Validación de stock (antes esta rama no validaba)
                     $libre = $this->stockLibreEntradaDetalle($entradaDetalle);

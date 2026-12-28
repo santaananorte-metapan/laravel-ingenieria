@@ -71,6 +71,7 @@ class ReingresoController extends Controller
             ->get();
 
         foreach ($lista as $fila) {
+            $fila->fecha_iso = date('Y-m-d', strtotime($fila->fecha));
             $fila->fecha     = date('d-m-Y', strtotime($fila->fecha));
             $fila->pendiente = $fila->cantidad_salida - $fila->reingresado;
         }
@@ -85,8 +86,14 @@ class ReingresoController extends Controller
             'id_salida_detalle' => 'required|integer|exists:salidas_detalle,id',
             'cantidad'          => 'required|integer|min:1',
             'fecha'             => 'required|date',
-            'justificacion'     => 'required|string|min:5',
+            'justificacion'     => 'required|string|min:5|max:1000',
             'archivo'           => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+        ], [
+            'id_salida_detalle.*' => 'La salida ya no existe. Recargue la página.',
+            'cantidad.*'          => 'La cantidad debe ser un número entero mayor que cero.',
+            'fecha.*'             => 'La fecha del reingreso no es válida.',
+            'justificacion.*'     => 'La justificación debe tener entre 5 y 1000 caracteres.',
+            'archivo.*'           => 'El documento debe ser PDF, JPG o PNG y pesar máximo 5 MB.',
         ]);
 
         if ($validator->fails()) {
@@ -96,6 +103,8 @@ class ReingresoController extends Controller
             ]);
         }
 
+        $ruta = null;
+
         DB::beginTransaction();
 
         try {
@@ -104,6 +113,34 @@ class ReingresoController extends Controller
                 ->where('id', $request->id_salida_detalle)
                 ->lockForUpdate()
                 ->first();
+
+            $salida = $detalle ? DB::table('salidas as s')
+                ->join('tipoproyecto as tp', 'tp.id', '=', 's.id_tipoproyecto')
+                ->where('s.id', $detalle->id_salida)
+                ->select('s.fecha', 's.es_transferencia', 'tp.transferido')
+                ->first() : null;
+
+            // Mismas reglas que al editar un reingreso en el historial
+            $fecha = Carbon::parse($request->fecha)->startOfDay();
+            $error = null;
+
+            if (!$salida) {
+                $error = 'La salida ya no existe. Recargue la página.';
+            } elseif ((int) $salida->transferido === 1) {
+                $error = 'El proyecto ya fue cerrado, no se permiten reingresos.';
+            } elseif ((int) $salida->es_transferencia !== 0) {
+                $error = 'Esta salida fue una transferencia a otro proyecto y no se puede reingresar.';
+            } elseif ($fecha->toDateString() < Carbon::parse($salida->fecha)->toDateString()) {
+                $error = 'La fecha del reingreso no puede ser anterior a la salida ('
+                    . Carbon::parse($salida->fecha)->format('d-m-Y') . ').';
+            } elseif ($fecha->toDateString() > Carbon::now('America/El_Salvador')->toDateString()) {
+                $error = 'La fecha del reingreso no puede ser futura.';
+            }
+
+            if ($error) {
+                DB::rollBack();
+                return response()->json(['success' => 0, 'mensaje' => $error]);
+            }
 
             $yaReingresado = DB::table('salidas_detalle_reingreso')
                 ->where('id_salida_detalle', $detalle->id)
@@ -119,7 +156,6 @@ class ReingresoController extends Controller
                 ]);
             }
 
-            $ruta = null;
             if ($request->hasFile('archivo')) {
                 $ruta = $request->file('archivo')->store('reingresos', 'public');
             }
@@ -127,7 +163,7 @@ class ReingresoController extends Controller
             SalidaDetalleReingreso::create([
                 'id_salida_detalle' => $detalle->id,
                 'cantidad'          => $request->cantidad,
-                'fecha'             => $request->fecha,
+                'fecha'             => $fecha->toDateString(),
                 'justificacion'     => $request->justificacion,
                 'archivo'           => $ruta,
             ]);

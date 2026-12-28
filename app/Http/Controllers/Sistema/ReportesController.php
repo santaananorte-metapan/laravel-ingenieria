@@ -13,6 +13,7 @@ use App\Models\SalidasDetalle;
 use App\Models\TipoProyecto;
 use App\Models\Transferencia;
 use App\Models\TransferenciaDetalle;
+use App\Support\Firmas;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -112,6 +113,15 @@ class ReportesController extends Controller
 
         // Estilo de la línea de reingreso (gris, debajo de la fila de salida)
         $estiloReingreso = "font-size:11px; color:#555; background:#f2f2f2; font-style:italic; padding:3px 6px;";
+
+        // Sin movimientos: que el reporte lo diga en vez de salir solo con ceros
+        $hayDatos = Salidas::where('id_tipoproyecto', $idproy)
+            ->when(!$sinFecha, fn ($q) => $q->whereBetween('fecha', [$start, $end]))
+            ->exists();
+        if (!$hayDatos) {
+            $encabezado .= "<p style='font-family:Arial; font-size:13px; color:#888; padding:20px; text-align:center;'>
+            No hay salidas para este proyecto en el rango seleccionado.</p>";
+        }
 
         // ─── TIPO 1: JUNTOS ───────────────────────────────────────────
         if ($tipo == 1) {
@@ -622,64 +632,19 @@ class ReportesController extends Controller
     {
         $proyectos = TipoProyecto::where('transferido', 0)->orderBy('nombre', 'ASC')->get();
         $transferido = TipoProyecto::where('transferido', 1)->orderBy('nombre', 'ASC')->get();
-        $infoGeneral = InformacionGeneral::where('id', 1)->first();
         $arrayCatalogoMateriales = Materiales::with('unidadMedida')
             ->orderBy('nombre', 'ASC')
             ->get();
 
         return view('backend.admin.repuestos.reporte.vistaquetengoporproyecto', compact('proyectos',
             'transferido',
-            'infoGeneral',
             'arrayCatalogoMateriales'));
     }
-
-    public function actualizarFirmasSobrantes(Request $request)
-    {
-        try {
-
-            InformacionGeneral::where('id', 1)->update([
-                's_nombre1' => $request->s_nombre1,
-                's_nombre2' => $request->s_nombre2,
-            ]);
-
-            return response()->json([
-                'success' => 1
-            ]);
-
-        } catch (\Exception $e) {
-
-            return response()->json([
-                'success' => 99
-            ]);
-        }
-    }
-
-    public function actualizarFirmasTraspaso(Request $request)
-    {
-        try {
-
-            InformacionGeneral::where('id', 1)->update([
-                'd_nombre1' => $request->d_nombre1,
-                'd_nombre2' => $request->d_nombre2,
-            ]);
-
-            return response()->json([
-                'success' => 1
-            ]);
-
-        } catch (\Exception $e) {
-
-            return response()->json([
-                'success' => 99
-            ]);
-        }
-    }
-
 
     public function reporteQueTengoPorProyecto($idproy)
     {
         $infoProyecto = TipoProyecto::find($idproy);
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $detalles = EntradasDetalle::with('material.unidadMedida', 'material.objetoEspecifico')
@@ -901,7 +866,7 @@ class ReportesController extends Controller
 
     public function reporteTotalizadoTodosProyectos()
     {
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $proyectosActivos = TipoProyecto::where('transferido', 0)
@@ -1097,7 +1062,7 @@ class ReportesController extends Controller
     public function reporteTotalizadoTodosProyectosPrecio(Request $request)
     {
         $conConteo    = $request->input('conteo', 0) == 1;
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $proyectosActivos = TipoProyecto::where('transferido', 0)
@@ -1476,7 +1441,7 @@ class ReportesController extends Controller
             abort(400, 'Debe seleccionar al menos un material.');
         }
 
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $proyectosActivos = TipoProyecto::where('transferido', 0)
@@ -1684,7 +1649,7 @@ class ReportesController extends Controller
     public function reporteProyectoTerminado($idtrans)
     {
         $infoProyecto = TipoProyecto::find($idtrans);
-        $fechaGenerado = date("d-m-Y");
+        $fechaGenerado = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $transferencia = Transferencia::where('id_tipoproyecto', $idtrans)
@@ -1914,84 +1879,8 @@ class ReportesController extends Controller
     </tbody>
 </table>";
 
-        // ── Sección de firmas ─────────────────────────────────────────────
-        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
-
-        $tabla .= "
-<table width='100%' style='margin-top:30px; border-collapse:collapse; font-family:Arial, sans-serif;'>
-    <tr>
-        <td style='width:50%; padding-right:40px; vertical-align:top;'>
-            <div style='font-weight:bold; font-size:12px; margin-bottom:8px;'>ELABORADO POR:</div>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr><td style='height:{$informacionGeneral->px_firmas}px;'></td></tr>
-                <tr>
-                    <td style='font-size:12px; padding-bottom:8px;'>
-                        FIRMA:
-                        <table width='90%' style='border-collapse:collapse; display:inline-table;'>
-                            <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr>
-                    <td style='font-size:12px; padding-bottom:8px;'>
-                        NOMBRE:
-                        <table width='85%' style='border-collapse:collapse; display:inline-table;'>
-                            <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr>
-                    <td style='font-size:12px; padding-bottom:8px;'>
-                        CARGO:
-                        <table width='87%' style='border-collapse:collapse; display:inline-table;'>
-                            <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr>
-                    <td style='font-size:13px; color:#333; text-align:center;'>
-                        {$informacionGeneral->s_nombre1}
-                    </td>
-                </tr>
-            </table>
-        </td>
-        <td style='width:50%; padding-left:40px; vertical-align:top;'>
-            <div style='font-weight:bold; font-size:12px; margin-bottom:8px;'>REVISADO POR:</div>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr><td style='height:{$informacionGeneral->px_firmas}px;'></td></tr>
-                <tr>
-                    <td style='font-size:12px; padding-bottom:8px;'>
-                        FIRMA:
-                        <table width='90%' style='border-collapse:collapse; display:inline-table;'>
-                            <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr>
-                    <td style='font-size:12px; padding-bottom:8px;'>
-                        NOMBRE:
-                        <table width='85%' style='border-collapse:collapse; display:inline-table;'>
-                            <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr>
-                    <td style='font-size:12px; padding-bottom:8px;'>
-                        CARGO:
-                        <table width='87%' style='border-collapse:collapse; display:inline-table;'>
-                            <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr>
-                    <td style='font-size:13px; color:#333; text-align:center;'>
-                        {$informacionGeneral->s_nombre2}
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $tabla .= Firmas::html('terminado');
 
         $stylesheet = file_get_contents('css/cssregistro.css');
         $mpdf->WriteHTML($stylesheet, 1);
@@ -2098,6 +1987,15 @@ class ReportesController extends Controller
 ";
 
         $totalCantidad = 0;
+
+        // Sin movimientos: que el reporte lo diga en vez de salir solo con ceros
+        $hayDatos = Entradas::where('id_tipoproyecto', $idproy)
+            ->when(!$sinFecha, fn ($q) => $q->whereBetween('fecha', [$start, $end]))
+            ->exists();
+        if (!$hayDatos) {
+            $encabezado .= "<p style='font-family:Arial; font-size:13px; color:#888; padding:20px; text-align:center;'>
+            No hay entradas para este proyecto en el rango seleccionado.</p>";
+        }
 
         // ─── TIPO 1: JUNTOS ───────────────────────────────────────────
         if ($tipo == 1) {
@@ -2905,7 +2803,7 @@ class ReportesController extends Controller
         $tipo = strtolower(trim($tipo));
 
         $infoProyecto  = TipoProyecto::find($idtrans);
-        $fechaGenerado = date("d-m-Y");
+        $fechaGenerado = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia  = 'images/logo.png';
 
         $desde = $request->query('desde');
@@ -3355,88 +3253,8 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
 </table>";
         }
 
-        // ── Firmas ────────────────────────────────────────────────────────────
-        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
-        $px2 = 60;
-
-        $tabla .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
-<tr>
-    <td colspan='2' style='height:{$informacionGeneral->px_firmas}px;'></td>
-</tr>
-<tr>
-    <td style='width:50%; padding-right:40px; vertical-align:top;'>
-        <div style='font-weight:bold; font-size:13px; margin-bottom:8px;'>ELABORADO POR:</div>
-        <table width='100%' style='border-collapse:collapse;'>
-            <tr><td style='height:{$px2}px;'></td></tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    FIRMA:
-                    <table width='90%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    NOMBRE:
-                    <table width='85%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    CARGO:
-                    <table width='87%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:10px; color:#333; text-align:center;'>
-                    " . e($informacionGeneral->d_nombre1 ?? '') . "
-                </td>
-            </tr>
-        </table>
-    </td>
-    <td style='width:50%; padding-left:40px; vertical-align:top;'>
-        <div style='font-weight:bold; font-size:13px; margin-bottom:8px;'>REVISADO POR:</div>
-        <table width='100%' style='border-collapse:collapse;'>
-            <tr><td style='height:{$px2}px;'></td></tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    FIRMA:
-                    <table width='90%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    NOMBRE:
-                    <table width='85%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    CARGO:
-                    <table width='87%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:10px; color:#333; text-align:center;'>
-                    " . e($informacionGeneral->d_nombre2 ?? '') . "
-                </td>
-            </tr>
-        </table>
-    </td>
-</tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $tabla .= Firmas::html('destino');
 
         $stylesheet = file_get_contents('css/cssregistro.css');
         $mpdf->WriteHTML($stylesheet, 1);
@@ -3453,7 +3271,7 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
     {
 
         $infoProyecto  = TipoProyecto::find($idtrans);
-        $fechaGenerado = date("d-m-Y");
+        $fechaGenerado = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia  = 'images/logo.png';
 
         $desde = $request->query('desde');
@@ -4035,6 +3853,10 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
             });
 
             $tabla .= "
+<p style='font-size:10px; color:#555; margin:0 0 4px;'>
+    Solo suman las reservas pendientes. Las despachadas ya están contadas en las secciones A o B,
+    y las liberadas no salieron de bodega.
+</p>
 <table width='100%' style='border-collapse:collapse; margin-bottom:10px;'>
 <thead>
     <tr>
@@ -4060,10 +3882,14 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
                 $precio   = $r['precio'];
                 $total    = $cantidad * $precio;
 
-                $granTotalReserva += $total;
+                // Solo suman las pendientes: las despachadas ya se cuentan en las
+                // secciones A o B, y las liberadas nunca salieron de bodega
+                $suma = !$r['despachado'];
 
-                // Acumular en consolidado global
-                $acumularConsolidado($r['codigo'], $r['nombre_obj'], $cantidad, $total);
+                if ($suma) {
+                    $granTotalReserva += $total;
+                    $acumularConsolidado($r['codigo'], $r['nombre_obj'], $cantidad, $total);
+                }
 
                 // Cambio de objeto específico → subtotal del anterior
                 if ($codigoActual !== null && $r['codigo'] !== $codigoActual) {
@@ -4074,8 +3900,11 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
                 }
 
                 $codigoActual = $r['codigo'];
-                $cantGrupo   += $cantidad;
-                $montoGrupo  += $total;
+                if ($suma) {
+                    $cantGrupo  += $cantidad;
+                    $montoGrupo += $total;
+                }
+                $gris = $suma ? '' : ' color:#999;';
 
                 $fechaReserva = date('d-m-Y', strtotime($r['fecha_reserva']));
 
@@ -4119,9 +3948,9 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
         <td style='{$tdC}'>" . e($r['codigo']) . "</td>
         <td style='{$tdStyle}'>" . e($r['nombre']) . "</td>
         <td style='{$tdC}'>" . e($r['medida']) . "</td>
-        <td style='{$tdC} font-weight:bold;'>" . number_format($cantidad) . "</td>
-        <td style='{$tdR}'>$ " . number_format($precio, 4) . "</td>
-        <td style='{$tdR}'>$ " . number_format($total, 4) . "</td>
+        <td style='{$tdC} font-weight:bold;{$gris}'>" . number_format($cantidad) . "</td>
+        <td style='{$tdR}{$gris}'>$ " . number_format($precio, 4) . "</td>
+        <td style='{$tdR}{$gris}'>$ " . number_format($total, 4) . "</td>
         <td style='{$tdStyle} text-align:center; font-weight:bold;
                   background:{$estadoBg}; color:{$estadoFg};'>
             {$estado}{$estadoExtra}
@@ -4138,7 +3967,7 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
     <tr>
         <td colspan='6' style='font-weight:bold; font-size:12px; text-align:right;
                                 border:0.8px solid #b8860b; padding:5px; background:#fff3cd;'>
-            TOTAL SECCIÓN C (Reservas):
+            TOTAL SECCIÓN C (Reservas pendientes):
         </td>
         <td style='font-weight:bold; font-size:12px; text-align:right;
                     border:0.8px solid #b8860b; padding:5px; background:#fff3cd;'>
@@ -4179,7 +4008,7 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
         </td>
     </tr>
     <tr>
-        <td style='{$tdStyle} background:#fff3cd;'>Total Reservas</td>
+        <td style='{$tdStyle} background:#fff3cd;'>Total Reservas Pendientes</td>
         <td style='{$tdR} font-weight:bold; background:#fff3cd;'>
             $ " . number_format($granTotalReserva, 4) . "
         </td>
@@ -4247,90 +4076,8 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
 </table>";
         }
 
-        // ══════════════════════════════════════════════════════════════════════
-        // Firmas
-        // ══════════════════════════════════════════════════════════════════════
-        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
-        $px2 = 60;
-
-        $tabla .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial, sans-serif;'>
-<tr>
-    <td colspan='2' style='height:" . ($informacionGeneral->px_firmas ?? 60) . "px;'></td>
-</tr>
-<tr>
-    <td style='width:50%; padding-right:40px; vertical-align:top;'>
-        <div style='font-weight:bold; font-size:13px; margin-bottom:8px;'>ELABORADO POR:</div>
-        <table width='100%' style='border-collapse:collapse;'>
-            <tr><td style='height:{$px2}px;'></td></tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    FIRMA:
-                    <table width='90%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    NOMBRE:
-                    <table width='85%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    CARGO:
-                    <table width='87%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:10px; color:#333; text-align:center;'>
-                    " . e($informacionGeneral->d_nombre1 ?? '') . "
-                </td>
-            </tr>
-        </table>
-    </td>
-    <td style='width:50%; padding-left:40px; vertical-align:top;'>
-        <div style='font-weight:bold; font-size:13px; margin-bottom:8px;'>REVISADO POR:</div>
-        <table width='100%' style='border-collapse:collapse;'>
-            <tr><td style='height:{$px2}px;'></td></tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    FIRMA:
-                    <table width='90%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    NOMBRE:
-                    <table width='85%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:12px; padding-bottom:8px;'>
-                    CARGO:
-                    <table width='87%' style='border-collapse:collapse; display:inline-table;'>
-                        <tr><td style='border-bottom:0.8px solid #000; height:16px;'></td></tr>
-                    </table>
-                </td>
-            </tr>
-            <tr>
-                <td style='font-size:10px; color:#333; text-align:center;'>
-                    " . e($informacionGeneral->d_nombre2 ?? '') . "
-                </td>
-            </tr>
-        </table>
-    </td>
-</tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $tabla .= Firmas::html('destino');
 
         $stylesheet = file_get_contents('css/cssregistro.css');
         $mpdf->WriteHTML($stylesheet, 1);
@@ -4343,36 +4090,22 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
 
     public function vistaReporteSobranteProyectoCerrado()
     {
-        $proyectosCerrados = TipoProyecto::whereHas('transferencia')->orderBy('nombre')->get();
+        // Solo los que tienen registro de cierre: una transferencia recibida no es un cierre
+        $sobrantes = DB::table('transferencia as t')
+            ->leftJoin('transferencia_detalle as td', 'td.id_transferencia', '=', 't.id')
+            ->leftJoin('entradas_detalle as ed', 'ed.id', '=', 'td.id_entrada_detalle')
+            ->where('t.tipo_salida', 'snapshot')
+            ->groupBy('t.id_tipoproyecto')
+            ->selectRaw('t.id_tipoproyecto, COUNT(DISTINCT ed.id_material) as materiales, COALESCE(SUM(td.cantidad_sobrante * td.precio), 0) as total');
+
+        $proyectosCerrados = TipoProyecto::joinSub($sobrantes, 's', 's.id_tipoproyecto', '=', 'tipoproyecto.id')
+            ->where('transferido', 1)
+            ->orderBy('nombre')
+            ->get(['tipoproyecto.*', 's.materiales', 's.total']);
         $departamentos = Departamentos::orderBy('nombre')->get();
-        $infoGeneral = InformacionGeneral::where('id', 1)->first();
 
-        return view('backend.reportes.vistareporteproyectocerrado', compact('proyectosCerrados', 'departamentos',
-        'infoGeneral'));
+        return view('backend.reportes.vistareporteproyectocerrado', compact('proyectosCerrados', 'departamentos'));
     }
-
-    public function actualizarFirmasReporteCerrado(Request $request)
-    {
-        try {
-
-            InformacionGeneral::where('id', 1)->update([
-                'c_nombre1' => $request->c_nombre1,
-                'c_nombre2' => $request->c_nombre2,
-                'c_nombre3' => $request->c_nombre3,
-            ]);
-
-            return response()->json([
-                'success' => 1
-            ]);
-
-        } catch (\Exception $e) {
-
-            return response()->json([
-                'success' => 99
-            ]);
-        }
-    }
-
 
     public function vistaPDFReporteSobranteProyectoCerrado(Request $request)
     {
@@ -4387,11 +4120,11 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
         $proyecto         = TipoProyecto::find($idproy);
         $departamento     = Departamentos::find($iddepto);
         $logoalcaldia     = 'images/logo.png';
-        $fechaHoy         = date('d/m/Y');
-        $informacionGeneral = InformacionGeneral::where('id', 1)->first();
+        $fechaHoy         = Carbon::now('America/El_Salvador')->format('d/m/Y');
 
         // ── Obtener transferencia (cierre del proyecto) ───────────────────
         $transferencia = Transferencia::where('id_tipoproyecto', $idproy)
+            ->where('tipo_salida', 'snapshot')
             ->orderBy('id', 'desc')
             ->first();
 
@@ -4574,7 +4307,7 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
             'ACUERDO DE APROBACIÓN DEL PROYECTO'     => e($acuerdo)       ?: '',
             'UNIDAD SOLICITANTE'                     => e($departamento->nombre ?? ''),
             'JEFE O ENCARGADO DE UNIDAD SOLICITANTE' => e($jefe)          ?: '',
-            'JUSTIFICACIÓN DEL SOBRANTE'             => e($justificacion) ?: '',
+            'JUSTIFICACIÓN DEL SOBRANTE'             => nl2br(e($justificacion)),
         ];
 
         $html .= "<table width='100%' style='border-collapse:collapse; margin-bottom:6px;'>";
@@ -4670,110 +4403,25 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
     </tbody>
 </table>";
 
+        $firmas = Firmas::configuracion('cerrado');
         // ── Observaciones ─────────────────────────────────────────────────
         $html .= "
 <br>
 <table width='100%' border='1' cellspacing='0' cellpadding='6'
        style='border-collapse:collapse; font-size:11px;
-              margin-top:" . ($informacionGeneral->px_observaciones ?? 0) . "px;'>
+              margin-top:" . $firmas['medidas']['observaciones'] . "px;'>
     <tr style='background:#f2f4f8;'>
         <td style='font-weight:bold; font-size:12px;'>Observaciones:</td>
     </tr>
     <tr>
         <td style='height:50px; font-size:11px; vertical-align:top;'>
-            " . e($observaciones) . "
+            " . nl2br(e($observaciones)) . "
         </td>
     </tr>
 </table>";
 
-        // ── Firmas ────────────────────────────────────────────────────────
-        $html .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;
-                            margin-top:" . ($informacionGeneral->px_firmas ?? 0) . "px;
-                            font-size:23px; line-height:1.6;'>
-    <tr>
-        <td style='width:50%; padding-right:40px; vertical-align:top;'>
-            <strong style='font-size:24px;'>ELABORADO POR:</strong><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:15%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:85%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td colspan='2' style='text-align:center; font-size:20px; line-height:1.5;'>
-                        $informacionGeneral->c_nombre1
-                    </td>
-                </tr>
-            </table>
-        </td>
-        <td style='width:50%; padding-left:40px; vertical-align:top;'>
-            <strong style='font-size:24px;'>REVISADO POR:</strong><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:15%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:85%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td colspan='2' style='text-align:center; font-size:20px; line-height:1.5;'>
-                        $informacionGeneral->c_nombre2
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-
-    <tr><td colspan='2' style='height:70px;'></td></tr>
-
-    <tr>
-        <td colspan='2' style='vertical-align:top;'>
-            <strong style='font-size:24px;'>ES CONFORME:</strong><br><br>
-            <table width='50%' style='border-collapse:collapse; margin:0 auto;'>
-                <tr>
-                    <td style='width:15%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:85%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:40px;'></td></tr>
-                <tr>
-                    <td colspan='2' style='text-align:center; font-size:20px; line-height:1.5;'>
-                        $informacionGeneral->c_nombre3
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('cerrado', null, $firmas);
 
         $mpdf->setFooter("Página {PAGENO} de {nb}");
         $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
@@ -5067,106 +4715,8 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
 
 
 
-        // ── Espaciador antes de las firmas ────────────────────────────
-        $html .= "<div style='height:{$informacionGeneral->px_firmas}px;
-           line-height:{$informacionGeneral->px_firmas}px;
-           font-size:1px;'>&nbsp;</div>";
-
-// ── Firmas: tamaños centralizados en variables ──────────────────
-// Ajusta SOLO estos valores si necesitas cambiar tamaños en el futuro.
-        $fzHeader      = '13px'; // ELABORADO POR / REVISADO POR / AUTORIZADO POR / ES CONFORME
-        $fzLabel       = '11px'; // FIRMA / NOMBRE / CARGO
-        $fzCargo       = '11px'; // RESPONSABLE DEL PROYECTO / ALCALDE MUNICIPAL
-        $fzCargoLg     = '10px'; // etiquetas largas entre corchetes (varias líneas)
-        $pbTitulo      = '28px'; // espacio debajo de ELABORADO POR / REVISADO POR / AUTORIZADO POR / ES CONFORME
-        $labelWidthPct = 20;     // % del ancho del bloque para la columna FIRMA:/NOMBRE:/CARGO:
-        $lineWidthPct  = 100 - $labelWidthPct;
-        $gapFirma      = '42px'; // espacio en blanco para la firma a mano
-        $gapLinea      = '22px'; // espacio en blanco entre NOMBRE y CARGO
-        $borderW       = '1px';
-
-        $stLabel = "font-size:{$fzLabel}; font-family:Arial,sans-serif;
-            white-space:nowrap; vertical-align:bottom; padding-bottom:6px;";
-        $stLinea = "border-bottom:{$borderW} solid #000; vertical-align:bottom;";
-
-// ── Genera un bloque de firma completo (evita repetir 4 tablas casi iguales) ──
-// Anchos SIEMPRE en % en cada <td>, sin colgroup ni table-layout:fixed: así
-// ningún bloque puede estirarse más que el otro por tener un texto más largo
-// (ese era el motivo del desbalance en REVISADO POR / ES CONFORME).
-        $bloqueFirma = function (string $titulo, string $textoCargo, bool $incluirCargo = true, bool $cargoLargo = false)
-        use ($fzHeader, $stLabel, $stLinea, $fzCargo, $fzCargoLg, $gapFirma, $gapLinea, $labelWidthPct, $lineWidthPct, $pbTitulo) {
-
-            $filaCargo = '';
-            if ($incluirCargo) {
-                $filaCargo = "
-        <tr>
-            <td width='{$labelWidthPct}%' style='{$stLabel}'>CARGO:</td>
-            <td width='{$lineWidthPct}%' style='{$stLinea}'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:{$gapLinea};'></td></tr>";
-            }
-
-            $fzFinal = $cargoLargo ? $fzCargoLg : $fzCargo;
-
-            return "
-    <table width='100%' style='border-collapse:collapse;'>
-        <tr>
-            <td colspan='2' style='font-size:{$fzHeader}; font-weight:bold;
-                                    font-family:Arial,sans-serif; padding-bottom:{$pbTitulo};'>
-                {$titulo}
-            </td>
-        </tr>
-        <tr>
-            <td width='{$labelWidthPct}%' style='{$stLabel}'>FIRMA:</td>
-            <td width='{$lineWidthPct}%' style='{$stLinea}'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:{$gapFirma};'></td></tr>
-        <tr>
-            <td width='{$labelWidthPct}%' style='{$stLabel}'>NOMBRE:</td>
-            <td width='{$lineWidthPct}%' style='{$stLinea}'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:{$gapLinea};'></td></tr>
-        {$filaCargo}
-        <tr>
-            <td colspan='2' style='font-size:{$fzFinal}; font-weight:bold;
-                                    text-align:center; font-family:Arial,sans-serif;
-                                    padding-top:8px; word-wrap:break-word;'>
-                {$textoCargo}
-            </td>
-        </tr>
-    </table>";
-        };
-
-// ── Grupo 1: Elaborado / Revisado ────────────────────────────────
-        $html .= "
-<table width='100%' style='border-collapse:collapse;'>
-    <tr>
-        <td width='50%' style='padding-right:24px; vertical-align:top;'>"
-            . $bloqueFirma('ELABORADO POR:', 'RESPONSABLE DEL PROYECTO', true, false) . "
-        </td>
-        <td width='50%' style='padding-left:24px; vertical-align:top;'>"
-            . $bloqueFirma('REVISADO POR:', '[SUPERVISOR DEL PROYECTO O JEFE O ENCARGADO SOLICITANTE]', true, true) . "
-        </td>
-    </tr>
-</table>";
-
-// ── Espaciador entre los dos grupos de firmas ─────────────────────
-        $html .= "<div style='height:190px; font-size:1px;'>&nbsp;</div>";
-
-// ── Grupo 2: Autorizado / Es conforme ─────────────────────────────
-        $html .= "
-<table width='100%' style='border-collapse:collapse;'>
-    <tr>
-        <td width='50%' style='padding-right:24px; vertical-align:top;'>"
-            . $bloqueFirma('AUTORIZADO POR:', 'ALCALDE MUNICIPAL', false, false) . "
-        </td>
-        <td width='50%' style='padding-left:24px; vertical-align:top;'>"
-            . $bloqueFirma('ES CONFORME:', '[ENCARGADO DE BODEGA DE PROYECTO O RESPONSABLE ASIGNADO]', true, true) . "
-        </td>
-    </tr>
-</table>";
-
-
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('form002');
 
         $mpdf = new \Mpdf\Mpdf([
             'tempDir'     => sys_get_temp_dir(),
@@ -5465,96 +5015,8 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
     </tr>
 </table>";
 
-        // ── Firmas (tamaño copiado del ACTA: 18%/82%, padding-bottom:12px,
-        //     separadores de 42px, encabezados 21px, nombre 19px bold) ───
-        $px = $informacionGeneral->px_firmas ?? 40;
-
-        $html .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;
-                            margin-top:{$px}px; font-size:19px; line-height:1.6;'>
-    <tr>
-        <td style='width:50%; padding-right:40px; vertical-align:top;'>
-            <strong style='font-size:21px;'>ELABORADO POR:</strong><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                        $firma1
-                    </td>
-                </tr>
-            </table>
-        </td>
-        <td style='width:50%; padding-left:40px; vertical-align:top;'>
-            <strong style='font-size:21px;'>AUTORIZADO POR:</strong><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                        $firma2
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-
-    <tr><td colspan='2' style='height:50px;'></td></tr>
-
-    <tr>
-        <td colspan='2' style='vertical-align:top; text-align:center;'>
-            <strong style='font-size:21px;'>ES CONFORME:</strong><br><br>
-            <table width='50%' style='border-collapse:collapse; margin:0 auto;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                        $firma3
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('form003', [$firma1, $firma2, $firma3]);
 
         $mpdf = new \Mpdf\Mpdf([
             'tempDir'     => sys_get_temp_dir(),
@@ -5885,67 +5347,8 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
     </tr>
 </table>";
 
-        // ── Espaciador antes de las firmas ────────────────────────────
-        $px = $informacionGeneral->px_firmas ?? 40;
-        $html .= "<div style='height:{$px}px; line-height:{$px}px; font-size:1px;'>&nbsp;</div>";
-
-        // ── Firmas ────────────────────────────────────────────────────
-        $html .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;
-                            font-size:19px; line-height:1.6;'>
-    <tr>
-        <td style='width:50%; padding-right:40px; vertical-align:top;'>
-            <strong style='font-size:21px;'>ENTREGADO POR:</strong><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                  <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                        $nombreFirma1
-                    </td>
-                </tr>
-            </table>
-        </td>
-        <td style='width:50%; padding-left:40px; vertical-align:top;'>
-            <strong style='font-size:21px;'>RECIBIDO POR:</strong><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:12px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:42px;'></td></tr>
-                <tr>
-                   <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                        $nombreFirma2
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('acta', [$nombreFirma1, $nombreFirma2]);
 
         return $html;
     }
@@ -6283,119 +5686,8 @@ padding:5px 4px; background:#d9e1f2; text-align:center;";
 </tr>
 </table>";
 
-        // ── Firmas ────────────────────────────────────────────────────
-        $px = $informacionGeneral->px_firmas ?? 40;
-
-        $html .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;
-                margin-top:{$px}px; font-size:13px; line-height:1.8;'>
-<tr>
-<td style='width:50%; padding-right:40px; vertical-align:top;'>
-    <strong style='font-size:14px;'>ELABORADO POR:</strong><br><br><br>
-    <table width='100%' style='border-collapse:collapse; line-height:1.8;'>
-        <tr>
-            <td style='width:18%; padding:6px 0; font-size:13px;'>FIRMA:</td>
-            <td style='border-bottom:0.8px solid #000; width:82%; padding:6px 0;'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:35px;'></td></tr>
-        <tr>
-            <td style='padding:6px 0; font-size:13px;'>NOMBRE:</td>
-            <td style='border-bottom:0.8px solid #000; padding:6px 0;'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:35px;'></td></tr>
-        <tr>
-            <td style='padding:6px 0; font-size:13px;'>CARGO:</td>
-            <td style='border-bottom:0.8px solid #000; padding:6px 0;'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:35px;'></td></tr>
-        <tr>
-            <td colspan='2' style='text-align:center; font-size:13px; font-weight:bold;
-                                   padding-top:10px;'>
-                SOLICITANTE
-            </td>
-        </tr>
-    </table>
-</td>
-<td style='width:50%; padding-left:40px; vertical-align:top;'>
-    <strong style='font-size:14px;'>ES CONFORME:</strong><br><br><br>
-    <table width='100%' style='border-collapse:collapse; line-height:1.8;'>
-        <tr>
-            <td style='width:18%; padding:6px 0; font-size:13px;'>FIRMA:</td>
-            <td style='border-bottom:0.8px solid #000; width:82%; padding:6px 0;'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:35px;'></td></tr>
-        <tr>
-            <td style='padding:6px 0; font-size:13px;'>NOMBRE:</td>
-            <td style='border-bottom:0.8px solid #000; padding:6px 0;'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:35px;'></td></tr>
-        <tr>
-            <td style='padding:6px 0; font-size:13px;'>CARGO:</td>
-            <td style='border-bottom:0.8px solid #000; padding:6px 0;'>&nbsp;</td>
-        </tr>
-        <tr><td colspan='2' style='height:35px;'></td></tr>
-        <tr>
-            <td colspan='2' style='text-align:center; font-size:12px; font-weight:bold;
-                                   padding-top:10px; line-height:1.5;'>
-                [ENCARGADO DE BODEGA DE PROYECTO<br>O RESPONSABLE ASIGNADO]
-            </td>
-        </tr>
-    </table>
-</td>
-</tr>
-
-<tr><td colspan='2' style='height:100px;'></td></tr>
-
-<tr>
-<td colspan='2'
-style='text-align:center; vertical-align:top;
-       padding: {$informacionGeneral->px_autorizado}px 0 20px 0;'>
-<table width='95%'
-       style='border-collapse:collapse; margin:0 auto; font-size:13px; line-height:1.8;'>
-    <tr>
-        <td style='width:14%; text-align:left; padding:8px 6px 8px 0; white-space:nowrap;
-                   font-weight:bold;'>
-            AUTORIZADO:
-        </td>
-        <td style='width:20%; padding:8px 0;'>&nbsp;</td>
-
-        <td style='width:4%; padding:8px 0;'>&nbsp;</td>
-
-        <td style='width:10%; text-align:left; padding:8px 6px 8px 0; white-space:nowrap;
-                   font-weight:bold;'>
-            ACUERDO:
-        </td>
-        <td style='width:14%; border-bottom:0.8px solid #000; padding:8px 10px;
-                   min-width:90px;'>
-            &nbsp;
-        </td>
-
-        <td style='width:4%; padding:8px 0;'>&nbsp;</td>
-
-        <td style='width:7%; text-align:left; padding:8px 6px 8px 0; white-space:nowrap;
-                   font-weight:bold;'>
-            ACTA:
-        </td>
-        <td style='width:14%; border-bottom:0.8px solid #000; padding:8px 10px;
-                   min-width:90px;'>
-            &nbsp;
-        </td>
-
-        <td style='width:4%; padding:8px 0;'>&nbsp;</td>
-
-        <td style='width:7%; text-align:left; padding:8px 6px 8px 0; white-space:nowrap;
-                   font-weight:bold;'>
-            FECHA:
-        </td>
-        <td style='width:18%; border-bottom:0.8px solid #000; padding:8px 10px;
-                   min-width:110px;'>
-            &nbsp;
-        </td>
-    </tr>
-</table>
-</td>
-</tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('form001');
 
         $mpdf = new \Mpdf\Mpdf([
             'tempDir'     => sys_get_temp_dir(),
@@ -6504,48 +5796,17 @@ style='text-align:center; vertical-align:top;
 
 
 
-    public function actualizarPxInformacionGeneral(Request $request)
-    {
-        $rules = [
-            'px_firmas'        => 'required|integer|min:0',
-            'px_observaciones' => 'required|integer|min:0',
-        ];
-
-        $validator = Validator::make($request->all(), $rules);
-        if ($validator->fails()) {
-            return ['success' => 0];
-        }
-
-        try {
-            $info = InformacionGeneral::find(1);
-
-            if (!$info) {
-                return ['success' => 0];
-            }
-
-            $info->px_firmas        = (int) $request->px_firmas;
-            $info->px_observaciones = (int) $request->px_observaciones;
-            $info->save();
-
-            return ['success' => 1];
-
-        } catch (\Throwable $e) {
-            Log::error('actualizarPxInformacionGeneral: ' . $e->getMessage());
-            return ['success' => 99];
-        }
-    }
-
 
 
 
 
     public function vistaReportePorPeriodos()
     {
-        $proyectos = TipoProyecto::orderBy('nombre')->get();
-        $infoGeneral = InformacionGeneral::where('id', 1)->first();
+        $proyectos = TipoProyecto::select('tipoproyecto.*')
+            ->selectSub(DB::table('entradas')->whereColumn('id_tipoproyecto', 'tipoproyecto.id')->selectRaw('MIN(fecha)'), 'primera_entrada')
+            ->orderBy('nombre')->get();
 
-        return view('backend.reportes.vistareporteporperiodos', compact('proyectos',
-            'infoGeneral'));
+        return view('backend.reportes.vistareporteporperiodos', compact('proyectos'));
     }
 
 
@@ -6580,7 +5841,6 @@ style='text-align:center; vertical-align:top;
         $idproy      = $request->input('idproy');
         $desde       = $request->input('desde');
         $hasta       = $request->input('hasta');
-        $mostrarCero = $request->input('mostrar_cero', '0') === '1';
 
         $proyecto = \App\Models\TipoProyecto::find($idproy);
 
@@ -6619,11 +5879,6 @@ style='text-align:center; vertical-align:top;
             $tituloReporte = 'REPORTE DE SALDOS DE MATERIALES';
             $nombreCodigo  = "";
         }
-
-        // HAVING dinámico según $mostrarCero
-        $havingExtra = $mostrarCero
-            ? ''
-            : 'AND NOT (SUM(b.saldo_final_cant) = 0 AND SUM(b.entradas_mes_cant) = 0 AND SUM(b.salidas_mes_cant) = 0)';
 
         // ===================================================================
         //  CONSULTA
@@ -6771,7 +6026,6 @@ style='text-align:center; vertical-align:top;
              OR SUM(b.salidas_mes_cant)   <> 0
              OR SUM(b.saldo_inicial_cant) <> 0
              OR SUM(b.saldo_final_cant)   <> 0)
-        {$havingExtra}
         ORDER BY MAX(b.codigo), MAX(b.descripcion)
     ", [
                 $idproy, $idproy, $idproy, $idproy,
@@ -6894,7 +6148,6 @@ style='text-align:center; vertical-align:top;
              OR SUM(b.salidas_mes_cant)   <> 0
              OR SUM(b.saldo_inicial_cant) <> 0
              OR SUM(b.saldo_final_cant)   <> 0)
-        {$havingExtra}
         ORDER BY MAX(b.codigo), MAX(b.descripcion)
     ", [
                 $idproy, $idproy, $idproy,
@@ -7204,99 +6457,14 @@ style='text-align:center; vertical-align:top;
     </table>";
         }
 
-        $infoGeneral = InformacionGeneral::where('id', 1)->first();
 
-        // ── Firmas ─────────────────────────────────────────────────────────
-        $html .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif; font-size:12px;
-                            margin-top:" . ($infoGeneral->px_firmas ?? 0) . "px;'>
-    <tr>
-        <td style='width:50%; padding-right:30px; vertical-align:top;'>
-            <strong>ELABORADO POR:</strong><br><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:6px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:22px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:6px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:22px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:6px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:15px;'></td></tr>
-                <tr>
-                    <td></td>
-                    <td style='text-align:center; font-size:11px;'>
-                        " . e($infoGeneral->p_nombre1 ?? '') . "
-                    </td>
-                </tr>
-            </table>
-        </td>
-        <td style='width:50%; padding-left:30px; vertical-align:top;'>
-            <strong>REVISADO POR:</strong><br><br><br>
-            <table width='100%' style='border-collapse:collapse;'>
-                <tr>
-                    <td style='width:18%; padding-bottom:6px;'>FIRMA:</td>
-                    <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:22px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:6px;'>NOMBRE:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:22px;'></td></tr>
-                <tr>
-                    <td style='padding-bottom:6px;'>CARGO:</td>
-                    <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                </tr>
-                <tr><td colspan='2' style='height:15px;'></td></tr>
-                <tr>
-                    <td></td>
-                    <td style='text-align:center; font-size:11px;'>
-                        " . e($infoGeneral->p_nombre2 ?? '') . "
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('periodos');
 
         $mpdf->setFooter("Página {PAGENO} de {nb}");
         $mpdf->WriteHTML($html, \Mpdf\HTMLParserMode::HTML_BODY);
         $mpdf->Output();
     }
-
-
-
-
-
-    public function actualizarFirmasReportePeriodos(Request $request)
-    {
-        try {
-
-            InformacionGeneral::where('id', 1)->update([
-                'p_nombre1' => $request->p_nombre1,
-                'p_nombre2' => $request->p_nombre2,
-            ]);
-
-            return response()->json([
-                'success' => 1
-            ]);
-
-        } catch (\Exception $e) {
-
-            return response()->json([
-                'success' => 99
-            ]);
-        }
-    }
-
-
 
     public function actaRecepcionPreviewReserva(Request $request)
     {
@@ -7577,78 +6745,8 @@ style='text-align:center; vertical-align:top;
     </tr>
 </table>";
 
-        // ── Espaciador antes de firmas ────────────────────────────────────────
-        $px = $informacionGeneral->px_firmas ?? 40;
-        $html .= "<div style='margin-top:{$px}px;'></div>";
-
-        // ── Firmas (mismo tamaño estándar: 18%/82%, separadores 42px,
-        //     encabezados 21px, nombre 19px bold) ─────────────────────────────
-        $html .= "
-            <table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;
-                                        font-size:19px; line-height:1.6;'>
-                <tr>
-                    <td style='width:50%; padding-right:40px; vertical-align:top;'>
-                        <table width='100%' style='border-collapse:collapse;'>
-                            <tr>
-                                <td colspan='2' style='font-size:21px; font-weight:bold; padding-bottom:10px;'>
-                                    ENTREGADO POR:
-                                </td>
-                            </tr>
-                            <tr><td colspan='2' style='height:35px;'></td></tr>
-                            <tr>
-                                <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                                <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                            </tr>
-                            <tr><td colspan='2' style='height:42px;'></td></tr>
-                            <tr>
-                                <td style='padding-bottom:12px;'>NOMBRE:</td>
-                                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                            </tr>
-                            <tr><td colspan='2' style='height:42px;'></td></tr>
-                            <tr>
-                                <td style='padding-bottom:12px;'>CARGO:</td>
-                                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                            </tr>
-                            <tr><td colspan='2' style='height:42px;'></td></tr>
-                            <tr>
-                                <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                                    $nombreFirma1
-                                </td>
-                            </tr>
-                        </table>
-                    </td>
-                    <td style='width:50%; padding-left:40px; vertical-align:top;'>
-                        <table width='100%' style='border-collapse:collapse;'>
-                            <tr>
-                                <td colspan='2' style='font-size:21px; font-weight:bold; padding-bottom:10px;'>
-                                    RECIBIDO POR:
-                                </td>
-                            </tr>
-                            <tr><td colspan='2' style='height:35px;'></td></tr>
-                            <tr>
-                                <td style='width:18%; padding-bottom:12px;'>FIRMA:</td>
-                                <td style='border-bottom:0.8px solid #000; width:82%;'>&nbsp;</td>
-                            </tr>
-                            <tr><td colspan='2' style='height:42px;'></td></tr>
-                            <tr>
-                                <td style='padding-bottom:12px;'>NOMBRE:</td>
-                                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                            </tr>
-                            <tr><td colspan='2' style='height:42px;'></td></tr>
-                            <tr>
-                                <td style='padding-bottom:12px;'>CARGO:</td>
-                                <td style='border-bottom:0.8px solid #000;'>&nbsp;</td>
-                            </tr>
-                            <tr><td colspan='2' style='height:42px;'></td></tr>
-                            <tr>
-                                <td colspan='2' style='text-align:center; font-size:19px; font-weight:bold; line-height:1.5;'>
-                                    $nombreFirma2
-                                </td>
-                            </tr>
-                        </table>
-                    </td>
-                </tr>
-            </table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('acta', [$nombreFirma1, $nombreFirma2]);
 
         // ═════════════════════════════════════════════════════════════════════
         // GENERAR PDF
@@ -7672,7 +6770,7 @@ style='text-align:center; vertical-align:top;
 
     public function reporteTotalizadoCerrados()
     {
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $proyectosCerrados = TipoProyecto::where('transferido', 1)
@@ -7964,7 +7062,7 @@ style='text-align:center; vertical-align:top;
         set_time_limit(300);
 
         $conConteo    = $request->input('conteo', 0) == 1;
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $proyectosCerrados = TipoProyecto::where('transferido', 1)
@@ -8421,7 +7519,7 @@ style='text-align:center; vertical-align:top;
             abort(400, 'Debe seleccionar al menos un material.');
         }
 
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         $proyectosCerrados = TipoProyecto::where('transferido', 1)
@@ -8430,6 +7528,15 @@ style='text-align:center; vertical-align:top;
 
         $idProyectos = $proyectosCerrados->pluck('id')->toArray();
 
+        // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
+        $sqlReservasPendientes = '(
+        SELECT id_entrada_detalle, SUM(cantidad) AS total_reservado
+        FROM reservas
+        WHERE despachado = 0
+        GROUP BY id_entrada_detalle
+    )';
+
+        // existencia = físico esperado en bodega (incluye reservado)
         // ── Consulta (salidas netas de reingresos) ────────────────────────────────
         $filas = DB::table('entradas_detalle as ed')
             ->join('entradas as e', 'e.id', '=', 'ed.id_entradas')
@@ -8437,6 +7544,7 @@ style='text-align:center; vertical-align:top;
             ->leftJoin('unidadmedida as um', 'um.id', '=', 'm.id_medida')
             ->leftJoin('objeto_especifico as obj', 'obj.id', '=', 'm.id_objespecifico')
             ->leftJoin(DB::raw($this->sqlSalidasNetas() . ' as sd'), 'sd.id_entrada_detalle', '=', 'ed.id')
+            ->leftJoin(DB::raw($sqlReservasPendientes . ' as rs'), 'rs.id_entrada_detalle', '=', 'ed.id')
             ->whereIn('e.id_tipoproyecto', $idProyectos)
             ->whereIn('ed.id_material', $ids)
             ->selectRaw('
@@ -8445,9 +7553,10 @@ style='text-align:center; vertical-align:top;
         COALESCE(um.nombre, "—") as medida,
         COALESCE(obj.codigo, "SIN-CODIGO") as codigo,
         ed.precio as precio_unitario,
-        (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as disponible
+        (ed.cantidad_inicial - COALESCE(sd.total_salido, 0)) as existencia,
+        COALESCE(rs.total_reservado, 0) as reservado
     ')
-            ->havingRaw('disponible > 0')
+            ->havingRaw('existencia > 0')
             ->get();
 
         // ── Agrupar por material sumando lotes + precio ponderado ─────────────────
@@ -8461,13 +7570,15 @@ style='text-align:center; vertical-align:top;
                     'nombre'         => $fila->nombre,
                     'medida'         => $fila->medida,
                     'codigo'         => $fila->codigo,
-                    'stock'          => 0,
+                    'fisico'         => 0,
+                    'reservado'      => 0,
                     'suma_ponderada' => 0,
                 ];
             }
 
-            $materiales[$idMaterial]['stock']          += $fila->disponible;
-            $materiales[$idMaterial]['suma_ponderada'] += ($fila->precio_unitario * $fila->disponible);
+            $materiales[$idMaterial]['fisico']         += $fila->existencia;
+            $materiales[$idMaterial]['reservado']      += $fila->reservado;
+            $materiales[$idMaterial]['suma_ponderada'] += ($fila->precio_unitario * $fila->existencia);
         }
 
         // ── Materiales seleccionados sin stock (stock = 0, valor = 0) ─────────────
@@ -8482,7 +7593,8 @@ style='text-align:center; vertical-align:top;
                 'nombre'         => $mat->nombre ?? '',
                 'medida'         => optional($mat->unidadMedida)->nombre ?? '',
                 'codigo'         => optional($mat->objetoEspecifico)->codigo ?? 'SIN-CODIGO',
-                'stock'          => 0,
+                'fisico'         => 0,
+                'reservado'      => 0,
                 'suma_ponderada' => 0,
             ];
         }
@@ -8540,7 +7652,7 @@ style='text-align:center; vertical-align:top;
                padding:6px 8px; text-align:center; font-size:15px; font-weight:bold;'>
         REPORTE CONSOLIDADO DE MATERIALES<br>
         <span style='font-size:11px; font-weight:normal;'>
-            Proyectos cerrados — stock actual disponible
+            Proyectos cerrados — stock actual
         </span>
     </td>
     <td style='width:25%; border:0.8px solid #000; padding:0; vertical-align:top;'>
@@ -8590,9 +7702,11 @@ style='text-align:center; vertical-align:top;
 <thead>
     <tr>
         <th style='{$thStyle} width:15%;'>Obj. Espec.</th>
-        <th style='{$thStyle} width:60%;'>Material</th>
-        <th style='{$thStyle} width:15%;'>Medida</th>
-        <th style='{$thStyle} width:10%;'>Stock Actual</th>
+        <th style='{$thStyle} width:37%;'>Material</th>
+        <th style='{$thStyle} width:12%;'>Medida</th>
+        <th style='{$thStyle} width:12%;'>Stock</th>
+        <th style='{$thStyle} width:12%;'>Reservas</th>
+        <th style='{$thStyle} width:12%;'>Stock Físico</th>
     </tr>
 </thead>
 <tbody>";
@@ -8600,14 +7714,18 @@ style='text-align:center; vertical-align:top;
         if (empty($materiales)) {
             $tabla .= "
 <tr>
-    <td colspan='4' style='text-align:center; font-size:12px;
+    <td colspan='6' style='text-align:center; font-size:12px;
                             border:0.8px solid #000; padding:12px; color:#888;'>
         No se encontraron sobrantes para los materiales seleccionados.
     </td>
 </tr>";
         } else {
             foreach ($materiales as $mat) {
-                if ($mat['stock'] <= 0) {
+                // Stock libre = lo que hay en bodega menos lo apartado
+                $libre        = $mat['fisico'] - $mat['reservado'];
+                $colorReserva = $mat['reservado'] > 0 ? 'color:#b45309;' : 'color:#888;';
+
+                if ($mat['fisico'] <= 0) {
                     $stockStyle = $tdC . " font-weight:bold; color:#c0392b; background:#fdf0ee;";
                     $rowBg      = "background:#fdf0ee;";
                 } else {
@@ -8620,7 +7738,9 @@ style='text-align:center; vertical-align:top;
     <td style='{$tdC} {$rowBg}'>" . e($mat['codigo']) . "</td>
     <td style='{$tdStyle} {$rowBg}'>" . e($mat['nombre']) . "</td>
     <td style='{$tdC} {$rowBg}'>" . e($mat['medida']) . "</td>
-    <td style='{$stockStyle}'>{$mat['stock']}</td>
+    <td style='{$stockStyle}'>" . number_format($libre) . "</td>
+    <td style='{$tdC} font-weight:bold; {$colorReserva} {$rowBg}'>" . number_format($mat['reservado']) . "</td>
+    <td style='{$tdC} font-weight:bold; {$rowBg}'>" . number_format($mat['fisico']) . "</td>
 </tr>";
             }
         }
@@ -8680,7 +7800,7 @@ style='text-align:center; vertical-align:top;
     public function reporteConteoFisicoCerrado($id)
     {
         $proyecto     = TipoProyecto::findOrFail($id);
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
@@ -8960,7 +8080,7 @@ style='text-align:center; vertical-align:top;
     public function reporteLoteCerrado($id)
     {
         $proyecto     = TipoProyecto::findOrFail($id);
-        $fechaFormat  = date("d-m-Y");
+        $fechaFormat  = Carbon::now('America/El_Salvador')->format('d-m-Y');
         $logoalcaldia = 'images/logo.png';
 
         // ── Reservas pendientes (aún no despachadas) por lote ─────────────────────
@@ -9358,22 +8478,7 @@ style='text-align:center; vertical-align:top;
     </tbody>
 </table>
 
-<br><br><br><br>
-
-<table width='100%' style='font-family:Arial, sans-serif; font-size:11px; border-collapse:collapse;'>
-    <tr>
-        <td width='40%' style='text-align:center; padding-bottom:4px;'>________________________________</td>
-        <td width='20%'></td>
-        <td width='40%' style='text-align:center; padding-bottom:4px;'>________________________________</td>
-    </tr>
-    <tr>
-        <td width='40%' style='text-align:center;'><strong>ENCARGADO DE BODEGA<br>ENTREGA</strong></td>
-        <td width='20%'></td>
-        <td width='40%' style='text-align:center;'><strong>MAESTRO DE OBRA<br>RECIBE</strong></td>
-    </tr>
-</table>
-
-<br><br><br>";
+" . Firmas::html('talonario');
 
 
         $mpdf = new \Mpdf\Mpdf([
@@ -9391,7 +8496,7 @@ style='text-align:center; vertical-align:top;
         $stylesheet = file_get_contents('css/cssregistro.css');
         $mpdf->WriteHTML($stylesheet, 1);
         $mpdf->WriteHTML($html, 2);
-        $mpdf->Output('salida_bodega_' . date('Ymd_His') . '.pdf', 'I');
+        $mpdf->Output('salida_bodega_' . Carbon::now('America/El_Salvador')->format('Ymd_His') . '.pdf', 'I');
     }
 
 
@@ -9523,22 +8628,7 @@ style='text-align:center; vertical-align:top;
     </tbody>
 </table>
 
-<br><br><br><br>
-
-<table width='100%' style='font-family:Arial, sans-serif; font-size:11px; border-collapse:collapse;'>
-    <tr>
-        <td width='40%' style='text-align:center; padding-bottom:4px;'>________________________________</td>
-        <td width='20%'></td>
-        <td width='40%' style='text-align:center; padding-bottom:4px;'>________________________________</td>
-    </tr>
-    <tr>
-        <td width='40%' style='text-align:center;'><strong>ENCARGADO DE BODEGA<br>ENTREGA</strong></td>
-        <td width='20%'></td>
-        <td width='40%' style='text-align:center;'><strong>MAESTRO DE OBRA<br>RECIBE</strong></td>
-    </tr>
-</table>
-
-<br><br><br>";
+" . Firmas::html('talonario');
 
         $mpdf = new \Mpdf\Mpdf([
             'tempDir'       => sys_get_temp_dir(),

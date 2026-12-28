@@ -14,6 +14,7 @@ use App\Models\TipoProyecto;
 use App\Models\Transferencia;
 use App\Models\TransferenciaDetalle;
 use Carbon\Carbon;
+use App\Support\Firmas;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -42,7 +43,11 @@ class HistorialTransferenciaController extends Controller
         $arrayTransferencias = Transferencia::with([
             'tipoproyecto',         // destino
             'tipoproyectoOrigen',   // origen
+            'salida',               // datos del acta
         ])
+            ->withCount('detalle as total_materiales')
+            ->addSelect(['total_dinero' => TransferenciaDetalle::selectRaw('COALESCE(SUM(cantidad_sobrante * precio), 0)')
+                ->whereColumn('id_transferencia', 'transferencia.id')])
 
             // Proyecto + tipo de búsqueda (origen | destino)
             ->when($request->proyecto, function ($q) use ($request) {
@@ -103,12 +108,6 @@ class HistorialTransferenciaController extends Controller
                 });
             })
 
-            // Documento
-            ->when($request->documento, function ($q) use ($request) {
-
-                $q->where('documento', 'LIKE', '%' . trim($request->documento) . '%');
-            })
-
             ->orderByDesc('fecha')
             ->orderByDesc('id')
             ->get()
@@ -129,26 +128,24 @@ class HistorialTransferenciaController extends Controller
                 // ¿Viene de un despacho de reserva? (sin datos para PDF)
                 $item->es_reserva = $item->origen_registro === 'reserva';
 
-                // ¿El material que entró al destino ya fue usado o reservado?
-                $item->se_puede_borrar = true;
-
-                if ($item->id_entrada) {
-                    $idsDetalle = EntradasDetalle::where('id_entradas', $item->id_entrada)
-                        ->pluck('id');
-
-                    $usado = SalidasDetalle::whereIn('id_entrada_detalle', $idsDetalle)
-                        ->sum('cantidad_salida');
-
-                    $reservado = Reserva::whereIn('id_entrada_detalle', $idsDetalle)
-                        ->sum('cantidad');
-
-                    if ($usado > 0 || $reservado > 0) {
-                        $item->se_puede_borrar = false;
-                    }
-                }
-
                 return $item;
             });
+
+        // Las que no se pueden borrar, con su motivo
+        $entradas = $arrayTransferencias->pluck('id_entrada')->filter();
+        $usadas   = $entradas->isEmpty() ? collect() : EntradasDetalle::whereIn('id_entradas', $entradas)
+            ->where(fn ($q) => $this->conMovimientos($q))
+            ->distinct()
+            ->pluck('id_entradas')
+            ->flip();
+
+        foreach ($arrayTransferencias as $item) {
+            $item->motivo_bloqueo = match (true) {
+                $item->tipo_salida === 'proyecto' && $item->tipoproyecto?->transferido == 1 => 'El proyecto destino ya está cerrado.',
+                $usadas->has($item->id_entrada) => 'El material ya fue usado o reservado en el proyecto destino.',
+                default => null,
+            };
+        }
 
         return view(
             'backend.admin.historial.transferencias.tablahistorialtransferencia',
@@ -156,6 +153,15 @@ class HistorialTransferenciaController extends Controller
         );
     }
 
+
+    /** Lotes que ya salieron, se reservaron o quedaron en el cierre de su proyecto. */
+    private function conMovimientos($query)
+    {
+        return $query
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('salidas_detalle as sd')->whereColumn('sd.id_entrada_detalle', 'entradas_detalle.id'))
+            ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('reservas as r')->whereColumn('r.id_entrada_detalle', 'entradas_detalle.id'))
+            ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('transferencia_detalle as td')->whereColumn('td.id_entrada_detalle', 'entradas_detalle.id'));
+    }
 
     public function informacionTransferencia(Request $request)
     {
@@ -178,70 +184,99 @@ class HistorialTransferenciaController extends Controller
 
     public function eliminarTransferencia(Request $request)
     {
-        $transferencia = Transferencia::find($request->id);
-
-        if (!$transferencia) {
-            return response()->json(['success' => 0]);
-        }
-
         DB::beginTransaction();
 
         try {
+            // Bloquear antes de validar: la transferencia y los lotes que creó en el destino
+            $transferencia = Transferencia::lockForUpdate()->find($request->id);
+
+            if (!$transferencia) {
+                DB::rollBack();
+                return response()->json(['success' => 0]);
+            }
+
             $idSalida  = $transferencia->id_salida;
             $idEntrada = $transferencia->id_entrada;
 
-            // ==========================================================
-            // 1) VALIDACION: el material que entro al proyecto destino
-            //    NO debe haber sido usado todavia.
-            // ==========================================================
             if ($idEntrada) {
-                $detallesEntrada = EntradasDetalle::where('id_entradas', $idEntrada)->get();
-
-                foreach ($detallesEntrada as $entDet) {
-                    $usado = SalidasDetalle::where('id_entrada_detalle', $entDet->id)
-                        ->sum('cantidad_salida');
-
-                    $reservado = Reserva::where('id_entrada_detalle', $entDet->id)
-                        ->sum('cantidad');
-
-                    if ($usado > 0 || $reservado > 0) {
-                        DB::rollback();
-                        return response()->json([
-                            'success'         => 2,
-                            'nombre_material' => $entDet->nombre,
-                        ]);
-                    }
-                }
+                EntradasDetalle::where('id_entradas', $idEntrada)->orderBy('id')->lockForUpdate()->pluck('id');
             }
 
             // ==========================================================
-            // 2) BORRAR TRANSFERENCIA PRIMERO — libera los FK
-            //    id_salida e id_entrada antes de borrar las cabeceras.
+            // 1) VALIDACIONES
+            // ==========================================================
+            $rechazar = function (string $mensaje) {
+                DB::rollBack();
+                return response()->json(['success' => 2, 'mensaje' => $mensaje]);
+            };
+
+            if ($transferencia->tipo_salida === 'snapshot') {
+                return $rechazar('Es el registro del cierre de un proyecto, no una transferencia.');
+            }
+
+            if ($transferencia->tipo_salida === 'proyecto'
+                && TipoProyecto::where('id', $transferencia->id_tipoproyecto)->where('transferido', 1)->exists()) {
+                return $rechazar('El proyecto destino ya está cerrado.');
+            }
+
+            if ($idEntrada) {
+                $usado = EntradasDetalle::with('material')
+                    ->where('id_entradas', $idEntrada)
+                    ->where(fn ($q) => $this->conMovimientos($q))
+                    ->first();
+
+                if ($usado) {
+                    return $rechazar('El material "' . ($usado->material?->nombre ?? $usado->nombre)
+                        . '" ya fue usado o reservado en el proyecto destino. Debe revertir esos movimientos primero.');
+                }
+            }
+
+            if ($idSalida && DB::table('salidas_detalle_reingreso as r')
+                ->join('salidas_detalle as sd', 'sd.id', '=', 'r.id_salida_detalle')
+                ->where('sd.id_salida', $idSalida)
+                ->exists()) {
+                return $rechazar('La salida de esta transferencia tiene reingresos registrados.');
+            }
+
+            // ==========================================================
+            // 2) Si venía de reservas, vuelven a pendientes: el material
+            //    regresa al proyecto origen pero sigue apartado.
+            // ==========================================================
+            $reservas = 0;
+
+            if ($idSalida) {
+                $reservas = Reserva::where('id_salida', $idSalida)->update([
+                    'despachado'              => 0,
+                    'tipo_destino'            => null,
+                    'fecha_despacho'          => null,
+                    'id_tipoproyecto_destino' => null,
+                    'id_salida'               => null,
+                    'id_entrada'              => null,
+                ]);
+            }
+
+            // ==========================================================
+            // 3) BORRAR: primero la transferencia, que apunta a la salida
+            //    y a la entrada; luego los detalles y sus cabeceras.
             // ==========================================================
             $transferencia->detalle()->delete();
             $transferencia->delete();
 
-            // ==========================================================
-            // 3) BORRAR SALIDA (ya sin FK que la referencie)
-            // ==========================================================
             if ($idSalida) {
                 SalidasDetalle::where('id_salida', $idSalida)->delete();
                 Salidas::where('id', $idSalida)->delete();
             }
 
-            // ==========================================================
-            // 4) BORRAR ENTRADA (ya sin FK que la referencie)
-            // ==========================================================
             if ($idEntrada) {
                 EntradasDetalle::where('id_entradas', $idEntrada)->delete();
                 Entradas::where('id', $idEntrada)->delete();
             }
 
             DB::commit();
-            return response()->json(['success' => 1]);
+            return response()->json(['success' => 1, 'reservas' => $reservas]);
 
         } catch (\Throwable $e) {
-            DB::rollback();
+            DB::rollBack();
             Log::error('eliminarTransferencia: ' . $e->getMessage());
             return response()->json(['success' => 99]);
         }
@@ -274,7 +309,7 @@ class HistorialTransferenciaController extends Controller
                         : '—',
                     'unidad_medida'     => $material?->unidadMedida?->nombre ?? '—',
                     'cantidad_sobrante' => $item->cantidad_sobrante,
-                    'precio'            => number_format($item->precio, 4),
+                    'precio'            => (float) $item->precio,
                 ];
             });
 
@@ -293,8 +328,9 @@ class HistorialTransferenciaController extends Controller
             abort(404, 'Transferencia no encontrada');
         }
 
-        if ($transferencia->origen_registro === 'reserva') {
-            abort(404); // o redirigir con un mensaje
+        // Sin acta: cierres de proyecto y despachos de reservas que no guardaron sus datos
+        if (!$transferencia->tieneActa()) {
+            abort(404);
         }
 
         $informacionGeneral = InformacionGeneral::where('id', 1)->first();
@@ -311,6 +347,7 @@ class HistorialTransferenciaController extends Controller
         $depto         = '';
         $nombreSolic   = '';
         $cargoSolic    = '';
+        $observaciones = '';
 
         $firma_1 = '';
         $firma_2 = '';
@@ -611,82 +648,8 @@ class HistorialTransferenciaController extends Controller
                 </tr>
             </table>";
 
-        // ── Firmas ────────────────────────────────────────────────────
-        $px = $informacionGeneral->px_firmas ?? 40;
-
-        $html .= "
-<table width='100%' style='border-collapse:collapse; font-family:Arial,sans-serif;
-                            margin-top:{$px}px; font-size:22px; line-height:1.8;'>
-    <tr>
-        <td style='width:50%; padding-right:50px; vertical-align:top;'>
-            <strong style='font-size:24px;'>ENTREGADO POR:</strong><br><br>
-
-            <table width='100%' style='border-collapse:collapse; font-size:24px;'>
-                <tr>
-                    <td style='width:22%; padding-bottom:14px; font-weight:normal;'>FIRMA:</td>
-                    <td style='border-bottom:1.5px solid #000; width:78%;'>&nbsp;</td>
-                </tr>
-
-                <tr><td colspan='2' style='height:45px;'></td></tr>
-
-                <tr>
-                    <td style='padding-bottom:14px; font-weight:normal;'>NOMBRE:</td>
-                    <td style='border-bottom:1.5px solid #000;'>&nbsp;</td>
-                </tr>
-
-                <tr><td colspan='2' style='height:45px;'></td></tr>
-
-                <tr>
-                    <td style='padding-bottom:14px; font-weight:normal;'>CARGO:</td>
-                    <td style='border-bottom:1.5px solid #000;'>&nbsp;</td>
-                </tr>
-
-                <tr><td colspan='2' style='height:45px;'></td></tr>
-
-                <tr>
-                    <td colspan='2'
-                        style='text-align:center; font-size:26px; font-weight:normal; line-height:1.5;'>
-                        $firma_1
-                    </td>
-                </tr>
-            </table>
-        </td>
-
-        <td style='width:50%; padding-left:50px; vertical-align:top;'>
-            <strong style='font-size:24px;'>RECIBIDO POR:</strong><br><br>
-
-            <table width='100%' style='border-collapse:collapse; font-size:24px;'>
-                <tr>
-                    <td style='width:22%; padding-bottom:14px; font-weight:normal;'>FIRMA:</td>
-                    <td style='border-bottom:1.5px solid #000; width:78%;'>&nbsp;</td>
-                </tr>
-
-                <tr><td colspan='2' style='height:45px;'></td></tr>
-
-                <tr>
-                    <td style='padding-bottom:14px; font-weight:normal;'>NOMBRE:</td>
-                    <td style='border-bottom:1.5px solid #000;'>&nbsp;</td>
-                </tr>
-
-                <tr><td colspan='2' style='height:45px;'></td></tr>
-
-                <tr>
-                    <td style='padding-bottom:14px; font-weight:normal;'>CARGO:</td>
-                    <td style='border-bottom:1.5px solid #000;'>&nbsp;</td>
-                </tr>
-
-                <tr><td colspan='2' style='height:45px;'></td></tr>
-
-                <tr>
-                    <td colspan='2'
-                        style='text-align:center; font-size:26px; font-weight:normal; line-height:1.5;'>
-                        $firma_2
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-</table>";
+        // ── Firmas (Reportes → Firmas) ────────────────────────────────────
+        $html .= Firmas::html('acta_historial', [$firma_1, $firma_2]);
 
         // ── Generar PDF ───────────────────────────────────────────────
         $mpdf = new \Mpdf\Mpdf([

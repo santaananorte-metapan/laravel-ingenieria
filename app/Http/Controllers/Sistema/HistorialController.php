@@ -36,6 +36,9 @@ class HistorialController extends Controller
             'tipoproyecto',
             'tipoproyectoTransferencia'
         ])
+            ->withCount('detalle as total_materiales')
+            ->addSelect(['total_dinero' => EntradasDetalle::selectRaw('COALESCE(SUM(cantidad_inicial * precio), 0)')
+                ->whereColumn('id_entradas', 'entradas.id')])
             ->when($request->proyecto, fn($q) =>
             $q->where('id_tipoproyecto', $request->proyecto)
             )
@@ -46,6 +49,7 @@ class HistorialController extends Controller
             $q->whereDate('fecha', '<=', $request->fecha_hasta)
             )
             ->orderBy('fecha', 'desc')
+            ->orderBy('id', 'desc')
             ->get()
             ->map(function ($item) {
                 $item->fecha_fmt = date('d/m/Y', strtotime($item->fecha));
@@ -75,12 +79,38 @@ class HistorialController extends Controller
         ]);
     }
 
+    /** Una entrada de un proyecto cerrado es solo de consulta: forma parte del cierre. */
+    private function proyectoCerrado(?Entradas $entrada): bool
+    {
+        $proyecto = $entrada ? TipoProyecto::find($entrada->id_tipoproyecto) : null;
+
+        return !$proyecto || $proyecto->transferido == 1;
+    }
+
     public function editarEntrada(Request $request)
     {
         $entrada = Entradas::find($request->id);
 
         if (!$entrada) {
             return response()->json(['success' => 0]);
+        }
+
+        if ($this->proyectoCerrado($entrada)) {
+            return response()->json(['success' => 0, 'msg' => 'No se puede editar: el proyecto está cerrado.']);
+        }
+
+        $validar = Validator::make($request->all(), [
+            'fecha'       => 'required|date_format:Y-m-d',
+            'factura'     => 'nullable|string|max:100',
+            'descripcion' => 'nullable|string|max:800',
+        ], [
+            'fecha.*'       => 'La fecha no es válida.',
+            'factura.*'     => 'La factura debe tener máximo 100 caracteres.',
+            'descripcion.*' => 'La descripción debe tener máximo 800 caracteres.',
+        ]);
+
+        if ($validar->fails()) {
+            return response()->json(['success' => 0, 'msg' => $validar->errors()->first()]);
         }
 
         $entrada->fecha       = $request->fecha;
@@ -103,6 +133,20 @@ class HistorialController extends Controller
         DB::beginTransaction();
 
         try {
+
+            // Bloquear los lotes antes de leer, para que nadie los use mientras se valida
+            EntradasDetalle::where('id_entradas', $entrada->id)->orderBy('id')->lockForUpdate()->pluck('id');
+
+            // ──────────────────────────────────────────────────────────
+            // BLOQUEO: el proyecto ya fue cerrado
+            // ──────────────────────────────────────────────────────────
+            if ($this->proyectoCerrado($entrada)) {
+                DB::rollback();
+                return response()->json([
+                    'success' => 5,
+                    'msg'     => 'El proyecto está cerrado y esta entrada forma parte del cierre.',
+                ]);
+            }
 
             // ──────────────────────────────────────────────────────────
             // BLOQUEO: la entrada es DESTINO de una transferencia
@@ -235,6 +279,23 @@ class HistorialController extends Controller
 
         if (!$detalle) {
             return response()->json(['success' => 0]);
+        }
+
+        if ($this->proyectoCerrado(Entradas::find($detalle->id_entradas))) {
+            return response()->json(['success' => 0, 'msg' => 'No se puede editar: el proyecto está cerrado.']);
+        }
+
+        $validar = Validator::make($request->all(), [
+            // La columna es decimal(10,4)
+            'precio' => ['required', 'regex:/^\d{1,6}(\.\d{0,4})?$|^\.\d{1,4}$/'],
+            'codigo' => 'nullable|string|max:100',
+        ], [
+            'precio.*' => 'El precio debe ser positivo, menor que 1 millón y de máximo 4 decimales.',
+            'codigo.*' => 'El detalle debe tener máximo 100 caracteres.',
+        ]);
+
+        if ($validar->fails()) {
+            return response()->json(['success' => 0, 'msg' => $validar->errors()->first()]);
         }
 
         $detalle->codigo = $request->codigo ?: null;
@@ -371,21 +432,24 @@ class HistorialController extends Controller
             return response()->json(['success' => 1, 'mensaje' => 'El proyecto está cerrado']);
         }
 
-        $contenedor = json_decode($request->contenedorArray, true);
+        $contenedor = json_decode((string) $request->contenedorArray, true);
 
-        if (empty($contenedor)) {
-            return response()->json(['success' => 0]);
+        if ($error = EntradasDetalle::errorEnFilas($contenedor)) {
+            return response()->json(['success' => 0, 'mensaje' => $error]);
         }
 
-        foreach ($contenedor as $item) {
-            EntradasDetalle::create([
-                'id_entradas'      => $entrada->id,
-                'id_material'      => $item['idMaterial'],
-                'cantidad_inicial' => $item['infoCantidad'],
-                'codigo'           => $item['infoCodigo'] ?: null,
-                'precio'           => $item['infoPrecio'],
-            ]);
-        }
+        // Se guardan todas las filas o ninguna
+        DB::transaction(function () use ($contenedor, $entrada) {
+            foreach ($contenedor as $item) {
+                EntradasDetalle::create([
+                    'id_entradas'      => $entrada->id,
+                    'id_material'      => $item['idMaterial'],
+                    'cantidad_inicial' => $item['infoCantidad'],
+                    'codigo'           => ($item['infoCodigo'] ?? null) ?: null,
+                    'precio'           => $item['infoPrecio'],
+                ]);
+            }
+        });
 
         return response()->json(['success' => 2]);
     }
@@ -409,6 +473,15 @@ class HistorialController extends Controller
         // cuando el usuario presiona "Filtrar" (con o sin filtros llenos).
 
         $arraySalidas = Salidas::with('tipoproyecto')
+            ->withCount('detalle as total_materiales')
+            ->addSelect(['total_dinero' => DB::table('salidas_detalle as sd')
+                ->join('entradas_detalle as ed', 'ed.id', '=', 'sd.id_entrada_detalle')
+                ->selectRaw('COALESCE(SUM(sd.cantidad_salida * ed.precio), 0)')
+                ->whereColumn('sd.id_salida', 'salidas.id')])
+            ->addSelect(['total_reingresado' => DB::table('salidas_detalle_reingreso as r')
+                ->join('salidas_detalle as sd', 'sd.id', '=', 'r.id_salida_detalle')
+                ->selectRaw('COALESCE(SUM(r.cantidad), 0)')
+                ->whereColumn('sd.id_salida', 'salidas.id')])
             ->when($request->proyecto, fn($q) =>
             $q->where('id_tipoproyecto', $request->proyecto)
             )
@@ -428,6 +501,7 @@ class HistorialController extends Controller
             })
             // ────────────────────────────────────────────────────
             ->orderBy('fecha', 'desc')
+            ->orderBy('id', 'desc')
             ->get()
             ->map(function ($item) {
                 $item->fecha_fmt = date('d/m/Y', strtotime($item->fecha));
@@ -464,6 +538,24 @@ class HistorialController extends Controller
 
         if (!$salida) {
             return response()->json(['success' => 0]);
+        }
+
+        $proyecto = TipoProyecto::find($salida->id_tipoproyecto);
+
+        if (!$proyecto || $proyecto->transferido) {
+            return response()->json(['success' => 0, 'mensaje' => 'No se puede editar: el proyecto está cerrado.']);
+        }
+
+        $validar = Validator::make($request->all(), [
+            'fecha'       => 'required|date_format:Y-m-d',
+            'descripcion' => 'nullable|string|max:800',
+        ], [
+            'fecha.*'       => 'La fecha no es válida.',
+            'descripcion.*' => 'La descripción debe tener máximo 800 caracteres.',
+        ]);
+
+        if ($validar->fails()) {
+            return response()->json(['success' => 0, 'mensaje' => $validar->errors()->first()]);
         }
 
         // ── La nueva fecha no puede ser anterior al ingreso de ningún ítem ──
@@ -514,6 +606,9 @@ class HistorialController extends Controller
         DB::beginTransaction();
 
         try {
+            // Primero se bloquean las líneas (igual que al reingresar), para validar con datos al día
+            SalidasDetalle::where('id_salida', $request->id)->orderBy('id')->lockForUpdate()->pluck('id');
+
             // Bloquea la salida mientras se valida y se borra
             $salida = Salidas::with('tipoproyecto')
                 ->where('id', $request->id)
@@ -612,7 +707,9 @@ class HistorialController extends Controller
                 'codigo'          => $item->entradaDetalle->id_material ?? '',
                 'material'        => $item->entradaDetalle->material->nombre ?? '',
                 'unidad'          => $item->entradaDetalle->material->unidadMedida->nombre ?? '',
+                'detalle'         => $item->entradaDetalle->codigo ?? '',
                 'cantidad_salida' => $item->cantidad_salida,
+                'precio_raw'      => (float) $item->entradaDetalle->precio,
                 'precio'          => number_format($item->entradaDetalle->precio, 4),
 
                 // Nuevo: reingresos de la línea
@@ -636,46 +733,63 @@ class HistorialController extends Controller
 
     public function eliminarDetalleSalida(Request $request)
     {
-        $salida = Salidas::with('tipoproyecto')->find($request->id_salida);
-
-        if (!$salida) {
-            return response()->json(['success' => 0]);
-        }
-
-        // 1) El proyecto debe existir y estar activo (sin transferir)
-        if (!$salida->tipoproyecto || $salida->tipoproyecto->transferido) {
-            return response()->json([
-                'success' => 2,
-                'mensaje' => 'No se puede eliminar porque el proyecto ya fue transferido.',
-            ]);
-        }
-
-        // 2) La salida no debe estar relacionada a una transferencia
-        $tieneTransferencia = $salida->id_tipoproyecto_transferencia
-            || Transferencia::where('id_salida', $salida->id)->exists();
-
-        if ($tieneTransferencia) {
-            return response()->json([
-                'success' => 2,
-                'mensaje' => 'No se puede eliminar porque esta salida pertenece a una transferencia.',
-            ]);
-        }
-
-        // 3) La línea no debe tener reingresos
-        $lineaConReingreso = DB::table('salidas_detalle_reingreso')
-            ->where('id_salida_detalle', $request->id_detalle)
-            ->exists();
-
-        if ($lineaConReingreso) {
-            return response()->json([
-                'success' => 2,
-                'mensaje' => 'No se puede eliminar porque este material tiene reingresos registrados.',
-            ]);
-        }
-
         DB::beginTransaction();
 
         try {
+            // Primero se bloquean las líneas (igual que al reingresar), para validar con datos al día
+            SalidasDetalle::where('id_salida', $request->id_salida)->orderBy('id')->lockForUpdate()->pluck('id');
+
+            $salida = Salidas::with('tipoproyecto')->lockForUpdate()->find($request->id_salida);
+
+            if (!$salida) {
+                DB::rollBack();
+                return response()->json(['success' => 0]);
+            }
+
+            // 1) El proyecto debe existir y estar activo (sin transferir)
+            if (!$salida->tipoproyecto || $salida->tipoproyecto->transferido) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => 2,
+                    'mensaje' => 'No se puede eliminar porque el proyecto ya fue transferido.',
+                ]);
+            }
+
+            // 2) La salida no debe estar relacionada a una transferencia
+            $tieneTransferencia = $salida->es_transferencia
+                || $salida->id_tipoproyecto_transferencia
+                || Transferencia::where('id_salida', $salida->id)->exists();
+
+            if ($tieneTransferencia) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => 2,
+                    'mensaje' => 'No se puede eliminar porque esta salida pertenece a una transferencia.',
+                ]);
+            }
+
+            // 3) No debe provenir del despacho de una reserva
+            if (Reserva::where('id_salida', $salida->id)->exists()) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => 2,
+                    'mensaje' => 'No se puede eliminar porque esta salida proviene del despacho de una reserva.',
+                ]);
+            }
+
+            // 4) La línea no debe tener reingresos
+            $lineaConReingreso = DB::table('salidas_detalle_reingreso')
+                ->where('id_salida_detalle', $request->id_detalle)
+                ->exists();
+
+            if ($lineaConReingreso) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => 2,
+                    'mensaje' => 'No se puede eliminar porque este material tiene reingresos registrados.',
+                ]);
+            }
+
             $fila = $salida->detalle()->where('id', $request->id_detalle)->first();
 
             if (!$fila) {
@@ -724,14 +838,10 @@ class HistorialController extends Controller
 
     public function guardarExtrasSalida(Request $request)
     {
-        $salida = Salidas::with('tipoproyecto')->find($request->id_salida);
+        $salida = Salidas::find($request->id_salida);
 
         if (!$salida) {
             return response()->json(['success' => 0]);
-        }
-
-        if ($salida->tipoproyecto->transferido == 1) {
-            return response()->json(['success' => 0, 'mensaje' => 'El proyecto está cerrado']);
         }
 
         $contenedor = json_decode($request->contenedorArray, true);
@@ -743,6 +853,12 @@ class HistorialController extends Controller
         // Agrupar por lote para validar bien si se repite el mismo material
         $agrupado = [];
         foreach ($contenedor as $item) {
+            // Cantidades: enteros mayores que cero
+            if (empty($item['infoIdEntradaDeta'])
+                || filter_var($item['infoCantidad'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                return response()->json(['success' => 0, 'mensaje' => 'Las cantidades deben ser enteros mayores que cero']);
+            }
+
             $id = $item['infoIdEntradaDeta'];
             $agrupado[$id] = ($agrupado[$id] ?? 0) + (int) $item['infoCantidad'];
         }
@@ -750,18 +866,36 @@ class HistorialController extends Controller
         DB::beginTransaction();
 
         try {
+            // Bloquear los lotes ANTES de cualquier otra lectura: en MySQL la primera
+            // lectura fija la foto de los datos, y el stock se validaría con cifras viejas.
+            // Ordenados por id para que dos usuarios no se bloqueen entre sí.
+            $lotes = EntradasDetalle::whereIn('id', array_keys($agrupado))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            $proyecto = TipoProyecto::find($salida->id_tipoproyecto);
+            if (!$proyecto || $proyecto->transferido == 1) {
+                DB::rollBack();
+                return response()->json(['success' => 0, 'mensaje' => 'El proyecto está cerrado']);
+            }
+
+            // Cada lote debe existir y ser del proyecto de la salida
+            $entradasProyecto = Entradas::where('id_tipoproyecto', $proyecto->id)
+                ->whereIn('id', $lotes->pluck('id_entradas'))
+                ->pluck('id')
+                ->all();
+
             $fila = 1;
 
             foreach ($agrupado as $idEntradaDetalle => $cantidad) {
 
-                // Bloquea el lote mientras se valida y se guarda
-                $entradasDetalle = EntradasDetalle::where('id', $idEntradaDetalle)
-                    ->lockForUpdate()
-                    ->first();
+                $entradasDetalle = $lotes->get($idEntradaDetalle);
 
-                if (!$entradasDetalle) {
+                if (!$entradasDetalle || !in_array($entradasDetalle->id_entradas, $entradasProyecto)) {
                     DB::rollBack();
-                    return response()->json(['success' => 2, 'fila' => $fila]);
+                    return response()->json(['success' => 0, 'mensaje' => 'Hay materiales que no pertenecen al proyecto de la salida']);
                 }
 
                 // Disponible = inicial - (salidas - reingresos)
